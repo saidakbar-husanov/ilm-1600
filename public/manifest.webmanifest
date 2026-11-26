@@ -1,0 +1,11 @@
+{
+  "name": "Ilm 1600",
+  "short_name": "Ilm 1600",
+  "description": "English 800 + Math 800: an SAT journey from Tashkent to New York.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#13213a",
+  "theme_color": "#2350d8",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

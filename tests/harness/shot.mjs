@@ -1,0 +1,16 @@
+import { chromium } from 'playwright';
+import { build } from 'esbuild';
+import { writeFileSync } from 'fs';
+const [,, entry, out, query = '', w = '1280', h = '720'] = process.argv;
+await build({ entryPoints: [entry], bundle: true, sourcemap: 'inline', outfile: '/tmp/harness.js', format: 'iife', logLevel: 'error' });
+writeFileSync('/tmp/harness.html', `<!doctype html><html><body style="margin:0"><canvas id=c style="width:100vw;height:100vh;display:block"></canvas><script src="harness.js"></script></body></html>`);
+const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: +w, height: +h } });
+const errs = [];
+p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+p.on('pageerror', (e) => errs.push(String(e)));
+await p.goto('file:///tmp/harness.html?' + query);
+await p.waitForFunction(() => window.__done || null, null, { timeout: 60000 }).catch(() => {});
+console.log(JSON.stringify(await p.evaluate(() => window.__done)), errs.slice(0, 5));
+await p.screenshot({ path: out });
+await b.close();

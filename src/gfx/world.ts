@@ -1,0 +1,418 @@
+// Open-world runtime: the player walks, runs and jumps through a city,
+// meets characters, finds mission markers, and dodges traffic.
+import type { MentorLook } from '../content/mentors';
+import { Mesher } from './geometry';
+import { hexLin, lookAt, mul, perspective, type V3 } from './math3d';
+import { buildMentor, type MentorRig } from './mentor3d';
+import { Node, Renderer, type CameraMats } from './renderer';
+import type { CityScene, Collider, Quality, Rect, RoadSeg } from './kit';
+
+export interface WorldNpc { id: string; name: string; landmark: string; role: 'mentor' | 'classmate'; look: MentorLook }
+export interface WorldOptions {
+  quality: Quality;
+  crowd: number;
+  cars: number;
+  reduced: boolean;
+  playerLook: MentorLook;
+  npcs: WorldNpc[];
+  spawn?: { x: number; z: number; heading: number };
+  spawnLandmark: string;
+}
+export interface Interactable { kind: 'landmark' | 'npc'; id: string; landmark: string; dist: number; name?: string }
+
+const RUN = 9, WALK = 4.5, SPRINT = 16, PLAYER_R = 0.45, CELL = 32;
+
+class Grid {
+  private cells = new Map<string, Collider[]>();
+  constructor(list: Collider[]) {
+    for (const c of list) {
+      const r = c.kind === 'circle' ? c.r : Math.hypot(c.hw, c.hd);
+      for (let gx = Math.floor((c.x - r) / CELL); gx <= Math.floor((c.x + r) / CELL); gx++)
+        for (let gz = Math.floor((c.z - r) / CELL); gz <= Math.floor((c.z + r) / CELL); gz++) {
+          const k = `${gx},${gz}`;
+          let a = this.cells.get(k);
+          if (!a) this.cells.set(k, (a = []));
+          a.push(c);
+        }
+    }
+  }
+  near(x: number, z: number): Collider[] { return this.cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? []; }
+}
+
+function inRect(r: Rect, x: number, z: number, pad = 0) {
+  const dx = x - r.x, dz = z - r.z, c = Math.cos(r.rot), s = Math.sin(r.rot);
+  const lx = c * dx - s * dz, lz = s * dx + c * dz;
+  return Math.abs(lx) <= r.hw + pad && Math.abs(lz) <= r.hd + pad;
+}
+
+/** Pushes a circle (x, z, rad) out of a collider. Returns the corrected point. */
+function pushOut(c: Collider, x: number, z: number, rad: number): [number, number] | null {
+  if (c.kind === 'circle') {
+    const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz), m = c.r + rad;
+    if (d >= m) return null;
+    if (d < 1e-6) return [c.x + m, z];
+    return [c.x + (dx / d) * m, c.z + (dz / d) * m];
+  }
+  const dx = x - c.x, dz = z - c.z, co = Math.cos(c.rot), si = Math.sin(c.rot);
+  let lx = co * dx - si * dz, lz = si * dx + co * dz;
+  const ex = c.hw + rad, ez = c.hd + rad;
+  if (Math.abs(lx) >= ex || Math.abs(lz) >= ez) return null;
+  if (ex - Math.abs(lx) < ez - Math.abs(lz)) lx = Math.sign(lx || 1) * ex; else lz = Math.sign(lz || 1) * ez;
+  return [c.x + co * lx + si * lz, c.z - si * lx + co * lz];
+}
+
+function randLook(rand: () => number): MentorLook {
+  const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
+  const fem = rand() < 0.5;
+  return {
+    skin: pick(['#e6bf9c', '#d8a682', '#c99872', '#b8845e', '#9a6a48']),
+    hair: pick(['#1b1410', '#2a1a12', '#3a2418', '#6b4a2a', '#8c8c8c']),
+    hairStyle: fem ? pick(['long', 'bun', 'scarf'] as const) : pick(['short', 'curls', 'cap'] as const),
+    outfit: pick(['#2f5d8a', '#c2413a', '#2d8a57', '#d99a1e', '#5a4fa3', '#e6e2d8', '#3b3f46', '#13a39a']),
+    accent: pick(['#f4e6d2', '#ffffff', '#202428']),
+    bottom: pick(['#2b2f36', '#3d3553', '#4a4a4a', '#26324a']),
+    scarf: pick(['#7a4b8c', '#2a6f8f', '#b8452f', '#e8d9b5']),
+    height: fem ? 1.58 + rand() * 0.1 : 1.7 + rand() * 0.12,
+    backpack: rand() < 0.4,
+  };
+}
+
+function mulberry(seed: number) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+interface Walker { rig: MentorRig; seg: RoadSeg; side: number; t: number; dir: number; speed: number }
+interface Car { node: Node; seg: RoadSeg; lane: number; t: number; speed: number; len: number }
+
+export class World {
+  player = { x: 0, z: 0, y: 0, vy: 0, heading: 0, speed: 0 };
+  input = { x: 0, y: 0, sprint: false, jump: false };
+  cam = { yaw: 0, pitch: 0.3, dist: 8, lastLook: -10 };
+  markers: { id: string; pos: V3 }[] = [];
+  objective: string | null = null;
+  frozen = false;
+  private grid: Grid;
+  private rig: MentorRig;
+  private playerNode = new Node();
+  private named: { npc: WorldNpc; rig: MentorRig; pos: V3; facing: number }[] = [];
+  private walkers: Walker[] = [];
+  private cars: Car[] = [];
+  private beacon: Node;
+  private ringNodes = new Map<string, Node>();
+  private t = 0;
+  minimapImage: HTMLCanvasElement | null = null;
+  private mapScale = 1;
+
+  constructor(private r: Renderer, public scene: CityScene, private opts: WorldOptions) {
+    const w = scene.world;
+    this.grid = new Grid(w.colliders);
+    const root = new Node();
+    scene.root.add(root);
+    // Player
+    this.rig = buildMentor(r, opts.playerLook);
+    this.playerNode.add(this.rig.root);
+    root.add(this.playerNode);
+    // Mission markers in front of each landmark
+    for (const [id, spot] of Object.entries(scene.landmarks)) {
+      let pos: V3 = spot.marker ? [...spot.marker] as V3 : [spot.anchor[0] + Math.sin(spot.pose.azimuth) * spot.radius * 0.9, 0, spot.anchor[2] + Math.cos(spot.pose.azimuth) * spot.radius * 0.9];
+      for (let k = 0; k < 4; k++) for (const c of this.grid.near(pos[0], pos[2])) { const p = pushOut(c, pos[0], pos[2], 2.5); if (p) pos = [p[0], 0, p[1]]; }
+      this.markers.push({ id, pos });
+      const ring = this.makeRing('#f2a516');
+      ring.position = [pos[0], 0.12, pos[2]];
+      this.ringNodes.set(id, ring);
+      root.add(ring);
+    }
+    // Objective beacon: a tall column of light over the target marker
+    this.beacon = this.node((m) => { m.setColor('#ffffff'); m.cyl(0, 0, 0, 1.6, 1.6, 140, 16, { caps: false }); }, { kind: 'unlit', color: hexLin('#ffd36a'), opacity: 0.35, castShadow: false });
+    this.beacon.visible = false;
+    root.add(this.beacon);
+    // Named characters stand beside their landmark's marker
+    opts.npcs.forEach((npc, i) => {
+      const m = this.markers.find((x) => x.id === npc.landmark);
+      if (!m) return;
+      const sameSpot = opts.npcs.filter((n) => n.landmark === npc.landmark);
+      const k = sameSpot.indexOf(npc);
+      const a = (k - (sameSpot.length - 1) / 2) * 0.9 + i * 0.01;
+      const off = 3.2;
+      let pos: V3 = [m.pos[0] + Math.cos(a) * off, 0, m.pos[2] + Math.sin(a) * off];
+      for (const c of this.grid.near(pos[0], pos[2])) { const p = pushOut(c, pos[0], pos[2], 0.6); if (p) pos = [p[0], 0, p[1]]; }
+      const rig = buildMentor(r, npc.look);
+      rig.root.position = pos;
+      root.add(rig.root);
+      this.named.push({ npc, rig, pos, facing: 0 });
+    });
+    // Street life
+    const rand = mulberry(17);
+    const roads = w.roads.filter((s) => Math.hypot(s.x1 - s.x0, s.z1 - s.z0) > 40);
+    const spawnM = this.markers.find((m) => m.id === opts.spawnLandmark) ?? this.markers[0];
+    const nearRoads = roads.slice().sort((a, b) => dist2(a, spawnM.pos) - dist2(b, spawnM.pos)).slice(0, Math.max(6, Math.floor(roads.length * 0.5)));
+    for (let i = 0; i < opts.crowd && nearRoads.length; i++) {
+      const seg = nearRoads[Math.floor(rand() * nearRoads.length)];
+      const rig = buildMentor(r, randLook(rand));
+      root.add(rig.root);
+      this.walkers.push({ rig, seg, side: rand() < 0.5 ? -1 : 1, t: rand(), dir: rand() < 0.5 ? -1 : 1, speed: 1.1 + rand() * 0.6 });
+    }
+    for (let i = 0; i < opts.cars && nearRoads.length; i++) {
+      const seg = nearRoads[Math.floor(rand() * nearRoads.length)];
+      const color = ['#d7263d', '#f2f2f2', '#1f5fe0', '#2b2b2b', '#f2a516', '#8a949b', '#13a39a'][i % 7];
+      const node = this.node((m) => {
+        m.setColor(color); m.box(0, 0.35, 0, 1.9, 0.75, 4.4); m.box(0, 1.1, -0.2, 1.7, 0.6, 2.4);
+        m.setColor('#9fb7c7'); m.box(0, 1.12, 0.98, 1.6, 0.5, 0.05);
+        m.setColor('#1b1b1b'); for (const [wx, wz] of [[-0.9, 1.4], [0.9, 1.4], [-0.9, -1.4], [0.9, -1.4]]) m.cyl(wx, 0.36, wz, 0.36, 0.36, 0.1, 10);
+        m.setColor('#fff2c0'); m.box(-0.6, 0.55, 2.21, 0.35, 0.18, 0.02); m.box(0.6, 0.55, 2.21, 0.35, 0.18, 0.02);
+      }, { spec: 0.9, shine: 70 });
+      root.add(node);
+      this.cars.push({ node, seg, lane: rand() < 0.5 ? -1 : 1, t: rand(), speed: 8 + rand() * 5, len: Math.hypot(seg.x1 - seg.x0, seg.z1 - seg.z0) });
+    }
+    // Spawn
+    const sp = opts.spawn ?? { x: spawnM.pos[0], z: spawnM.pos[2] + 3, heading: Math.PI };
+    this.teleportTo(sp.x, sp.z, sp.heading);
+    this.buildMinimap();
+  }
+
+  private node(build: (m: Mesher) => void, mat: Parameters<Renderer['createMesh']>[1]) {
+    const m = new Mesher();
+    build(m);
+    const n = new Node();
+    n.meshes.push(this.r.createMesh(m.build(), mat));
+    return n;
+  }
+  private makeRing(color: string) {
+    return this.node((m) => { m.setColor('#ffffff'); m.cyl(0, 0, 0, 2.4, 2.4, 1.6, 32, { caps: false }); m.torus(0, 0.02, 0, 2.4, 0.12, 32, 4); }, { kind: 'unlit', color: hexLin(color), opacity: 0.45, castShadow: false });
+  }
+
+  teleportTo(x: number, z: number, heading: number) {
+    this.player.x = x; this.player.z = z; this.player.y = 0; this.player.vy = 0;
+    this.player.heading = heading;
+    this.cam.yaw = heading + Math.PI;
+    this.resolve();
+  }
+  teleportToLandmark(id: string) {
+    const m = this.markers.find((x) => x.id === id);
+    // Arrive just inside the marker ring, facing it, so E / Interact works straight away.
+    if (m) this.teleportTo(m.pos[0] + 1.7, m.pos[2] + 1.7, Math.atan2(-1.7, -1.7));
+  }
+  distanceTo(id: string) {
+    const m = this.markers.find((x) => x.id === id);
+    return m ? Math.hypot(m.pos[0] - this.player.x, m.pos[2] - this.player.z) : Infinity;
+  }
+  look(dYaw: number, dPitch: number) {
+    this.cam.yaw += dYaw;
+    this.cam.pitch = Math.min(1.2, Math.max(0.02, this.cam.pitch + dPitch));
+    this.cam.lastLook = this.t;
+  }
+  zoom(f: number) { this.cam.dist = Math.min(40, Math.max(3.5, this.cam.dist * f)); }
+
+  private blocked(x: number, z: number) {
+    const w = this.scene.world;
+    if (x < w.bounds.minX || x > w.bounds.maxX || z < w.bounds.minZ || z > w.bounds.maxZ) return true;
+    return w.water.some((r) => inRect(r, x, z, PLAYER_R)) && !w.bridges.some((r) => inRect(r, x, z, -0.2));
+  }
+  private resolve() {
+    for (let k = 0; k < 3; k++) for (const c of this.grid.near(this.player.x, this.player.z)) {
+      if (this.player.y > c.h) continue;
+      const p = pushOut(c, this.player.x, this.player.z, PLAYER_R);
+      if (p) { this.player.x = p[0]; this.player.z = p[1]; }
+    }
+  }
+
+  update(dt: number) {
+    this.t += dt;
+    const p = this.player, inp = this.input;
+    if (!this.frozen) {
+      const mag = Math.min(1, Math.hypot(inp.x, inp.y));
+      const a = this.cam.yaw;
+      let dx = -Math.sin(a) * inp.y + Math.cos(a) * inp.x;
+      let dz = -Math.cos(a) * inp.y - Math.sin(a) * inp.x;
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l; dz /= l;
+      const target = mag < 0.05 ? 0 : (mag < 0.6 ? (WALK * mag) / 0.6 : RUN) * (inp.sprint ? SPRINT / RUN : 1);
+      p.speed += (target - p.speed) * Math.min(1, dt * 10);
+      if (mag > 0.05) {
+        const want = Math.atan2(dx, dz);
+        let d = want - p.heading;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        p.heading += d * Math.min(1, dt * 12);
+      }
+      const vx = Math.sin(p.heading) * p.speed, vz = Math.cos(p.heading) * p.speed;
+      const nx = p.x + vx * dt, nz = p.z + vz * dt;
+      if (!this.blocked(nx, nz)) { p.x = nx; p.z = nz; }
+      else if (!this.blocked(nx, p.z)) p.x = nx;
+      else if (!this.blocked(p.x, nz)) p.z = nz;
+      else p.speed = 0;
+      this.resolve();
+      if (inp.jump && p.y === 0) p.vy = 6.2;
+      inp.jump = false;
+      p.vy -= 18 * dt;
+      p.y = Math.max(0, p.y + p.vy * dt);
+      if (p.y === 0) p.vy = 0;
+      // Camera drifts back behind a moving player unless the student is steering it.
+      if (p.speed > 1 && this.t - this.cam.lastLook > 1.4) {
+        let d = p.heading + Math.PI - this.cam.yaw;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        this.cam.yaw += d * Math.min(1, dt * 1.6);
+      }
+    } else p.speed = 0;
+    this.playerNode.position = [p.x, 0, p.z];
+    this.playerNode.rotation = [0, p.heading, 0];
+    this.rig.animate(this.t, { speed: p.speed, dt, air: p.y, reduced: this.opts.reduced });
+    // Named characters turn to face a nearby player and talk
+    for (const n of this.named) {
+      const d = Math.hypot(n.pos[0] - p.x, n.pos[2] - p.z);
+      if (d < 14) n.facing = Math.atan2(p.x - n.pos[0], p.z - n.pos[2]);
+      n.rig.root.rotation = [0, n.facing, 0];
+      n.rig.animate(this.t, { talking: d < 6, reduced: this.opts.reduced });
+    }
+    for (const w of this.walkers) {
+      const len = Math.hypot(w.seg.x1 - w.seg.x0, w.seg.z1 - w.seg.z0);
+      w.t += (w.dir * w.speed * dt) / len;
+      if (w.t > 1 || w.t < 0) { w.dir = -w.dir; w.t = Math.min(1, Math.max(0, w.t)); }
+      const ux = (w.seg.x1 - w.seg.x0) / len, uz = (w.seg.z1 - w.seg.z0) / len;
+      const off = w.seg.w / 2 + 2 + w.side * 0.6;
+      const x = w.seg.x0 + (w.seg.x1 - w.seg.x0) * w.t + uz * off * w.side, z = w.seg.z0 + (w.seg.z1 - w.seg.z0) * w.t - ux * off * w.side;
+      w.rig.root.position = [x, 0.16, z];
+      w.rig.root.rotation = [0, Math.atan2(ux * w.dir, uz * w.dir), 0];
+      w.rig.animate(this.t, { speed: w.speed * 2.5, dt, reduced: this.opts.reduced });
+    }
+    for (const c of this.cars) {
+      const ux = (c.seg.x1 - c.seg.x0) / c.len, uz = (c.seg.z1 - c.seg.z0) / c.len;
+      const lane = (c.seg.w / 4) * c.lane;
+      const x = c.seg.x0 + (c.seg.x1 - c.seg.x0) * c.t + uz * lane, z = c.seg.z0 + (c.seg.z1 - c.seg.z0) * c.t - ux * lane;
+      const dir = c.lane > 0 ? 1 : -1;
+      // Stop for the player
+      const ahead = ((p.x - x) * ux + (p.z - z) * uz) * dir;
+      const side = Math.abs((p.x - x) * uz - (p.z - z) * ux);
+      const stop = ahead > 0 && ahead < 9 && side < 2.2;
+      if (!stop) c.t += (dir * c.speed * dt) / c.len;
+      if (c.t > 1) c.t -= 1;
+      if (c.t < 0) c.t += 1;
+      c.node.position = [x, 0, z];
+      c.node.rotation = [0, Math.atan2(ux * dir, uz * dir), 0];
+    }
+    // Markers pulse; the objective gets a beacon
+    for (const [id, ring] of this.ringNodes) {
+      const s = this.opts.reduced ? 1 : 1 + Math.sin(this.t * 3 + id.length) * 0.08;
+      ring.scale = [s, id === this.objective ? 1.8 : 1, s];
+    }
+    const obj = this.objective ? this.markers.find((m) => m.id === this.objective) : undefined;
+    this.beacon.visible = !!obj && Math.hypot(obj.pos[0] - p.x, obj.pos[2] - p.z) > 12;
+    if (obj) this.beacon.position = [obj.pos[0], 0, obj.pos[2]];
+    // Shadows follow the player for crisp street-level detail
+    const env = this.scene.env;
+    env.shadowCenter = [p.x, 0, p.z];
+    env.shadowRadius = this.opts.quality === 'high' ? 90 : 65;
+  }
+
+  /** The closest thing the player can interact with (within reach). */
+  nearest(): Interactable | null {
+    let best: Interactable | null = null;
+    for (const n of this.named) {
+      const d = Math.hypot(n.pos[0] - this.player.x, n.pos[2] - this.player.z);
+      if (d < 3.2 && (!best || d < best.dist)) best = { kind: 'npc', id: n.npc.id, landmark: n.npc.landmark, dist: d, name: n.npc.name };
+    }
+    for (const m of this.markers) {
+      const d = Math.hypot(m.pos[0] - this.player.x, m.pos[2] - this.player.z);
+      if (d < 3.4 && (!best || d < best.dist - 0.5)) best = { kind: 'landmark', id: m.id, landmark: m.id, dist: d };
+    }
+    return best;
+  }
+
+  mats(aspect: number): CameraMats {
+    const p = this.player;
+    const target: V3 = [p.x, 1.6 + p.y * 0.6, p.z];
+    let d = this.cam.dist;
+    const ce = Math.cos(this.cam.pitch), se = Math.sin(this.cam.pitch);
+    const dir: V3 = [Math.sin(this.cam.yaw) * ce, se, Math.cos(this.cam.yaw) * ce];
+    // Keep the camera out of buildings
+    for (let k = 1.2; k < d; k += 0.8) {
+      const x = target[0] + dir[0] * k, y = target[1] + dir[1] * k, z = target[2] + dir[2] * k;
+      if (this.grid.near(x, z).some((c) => y < c.h && (c.kind === 'circle' ? Math.hypot(x - c.x, z - c.z) < c.r : inRect({ x: c.x, z: c.z, hw: c.hw, hd: c.hd, rot: c.rot }, x, z)))) { d = Math.max(1.5, k - 0.8); break; }
+    }
+    const position: V3 = [target[0] + dir[0] * d, Math.max(0.6, target[1] + dir[1] * d), target[2] + dir[2] * d];
+    const view = lookAt(position, target);
+    const proj = perspective(0.95, aspect, 0.3, 3500);
+    return { view, proj, viewProj: mul(proj, view), position };
+  }
+
+  // ---------------------------------------------------------------- minimap
+  private buildMinimap() {
+    const w = this.scene.world;
+    const W = w.bounds.maxX - w.bounds.minX, D = w.bounds.maxZ - w.bounds.minZ;
+    const size = 1024;
+    this.mapScale = size / Math.max(W, D);
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(W * this.mapScale);
+    cv.height = Math.ceil(D * this.mapScale);
+    const c = cv.getContext('2d');
+    if (!c) return;
+    const X = (x: number) => (x - w.bounds.minX) * this.mapScale, Z = (z: number) => (z - w.bounds.minZ) * this.mapScale;
+    c.fillStyle = '#d9d4c7';
+    c.fillRect(0, 0, cv.width, cv.height);
+    const rect = (r: Rect, fill: string) => {
+      c.save(); c.translate(X(r.x), Z(r.z)); c.rotate(-r.rot); c.fillStyle = fill; c.fillRect(-r.hw * this.mapScale, -r.hd * this.mapScale, r.hw * 2 * this.mapScale, r.hd * 2 * this.mapScale); c.restore();
+    };
+    for (const r of w.water) rect(r, '#7fb3d1');
+    c.strokeStyle = '#8d8f93';
+    c.lineCap = 'round';
+    for (const s of w.roads) { c.lineWidth = Math.max(2, s.w * this.mapScale); c.beginPath(); c.moveTo(X(s.x0), Z(s.z0)); c.lineTo(X(s.x1), Z(s.z1)); c.stroke(); }
+    for (const r of w.bridges) rect(r, '#a9a39a');
+    for (const col of w.colliders) {
+      if (col.kind === 'circle') { if (col.r < 1) continue; c.fillStyle = '#9b958a'; c.beginPath(); c.arc(X(col.x), Z(col.z), col.r * this.mapScale, 0, Math.PI * 2); c.fill(); }
+      else rect({ x: col.x, z: col.z, hw: col.hw, hd: col.hd, rot: col.rot }, '#a7a196');
+    }
+    this.minimapImage = cv;
+  }
+
+  drawMinimap(ctx: CanvasRenderingContext2D, px: number, metersAcross = 260) {
+    const img = this.minimapImage;
+    const w = this.scene.world;
+    ctx.save();
+    ctx.clearRect(0, 0, px, px);
+    ctx.beginPath(); ctx.arc(px / 2, px / 2, px / 2 - 1, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#cfc9bb'; ctx.fillRect(0, 0, px, px);
+    const k = px / metersAcross; // css px per meter
+    ctx.translate(px / 2, px / 2);
+    ctx.rotate(this.cam.yaw);
+    ctx.scale(k, k);
+    ctx.translate(-this.player.x, -this.player.z);
+    if (img) ctx.drawImage(img, w.bounds.minX, w.bounds.minZ, img.width / this.mapScale, img.height / this.mapScale);
+    for (const m of this.markers) {
+      const isObj = m.id === this.objective;
+      ctx.fillStyle = isObj ? '#ffcf3f' : '#f2a516';
+      ctx.strokeStyle = '#13213a'; ctx.lineWidth = 1.5 / k;
+      ctx.beginPath(); ctx.arc(m.pos[0], m.pos[2], (isObj ? 7 : 4.5) / k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    for (const n of this.named) { ctx.fillStyle = n.npc.role === 'mentor' ? '#2350d8' : '#13a39a'; ctx.beginPath(); ctx.arc(n.pos[0], n.pos[2], 3 / k, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+    // Off-screen objective arrow on the rim
+    const obj = this.objective ? this.markers.find((m) => m.id === this.objective) : undefined;
+    if (obj) {
+      const dx = obj.pos[0] - this.player.x, dz = obj.pos[2] - this.player.z;
+      const a = this.cam.yaw;
+      const sx = (dx * Math.cos(a) - dz * Math.sin(a)) * k, sz = (dx * Math.sin(a) + dz * Math.cos(a)) * k;
+      const r = Math.hypot(sx, sz);
+      if (r > px / 2 - 10) {
+        const f = (px / 2 - 9) / r;
+        ctx.save(); ctx.translate(px / 2 + sx * f, px / 2 + sz * f); ctx.rotate(Math.atan2(sz, sx) + Math.PI / 2);
+        ctx.fillStyle = '#ffcf3f'; ctx.strokeStyle = '#13213a'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(6, 5); ctx.lineTo(-6, 5); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+      }
+    }
+    // Player arrow (faces up when walking away from the camera)
+    ctx.save(); ctx.translate(px / 2, px / 2); ctx.rotate(-(this.player.heading - this.cam.yaw + Math.PI));
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#2350d8'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    // North marker
+    const na = this.cam.yaw;
+    ctx.fillStyle = '#13213a'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('N', px / 2 + Math.sin(na) * (px / 2 - 9), px / 2 - Math.cos(na) * (px / 2 - 9));
+  }
+}
+
+function dist2(s: RoadSeg, p: V3) {
+  const mx = (s.x0 + s.x1) / 2, mz = (s.z0 + s.z1) / 2;
+  return (mx - p[0]) ** 2 + (mz - p[2]) ** 2;
+}

@@ -1,0 +1,72 @@
+{
+  "format": "ilm1600-question-import@1",
+  "source": "F&F SAT platform export",
+  "questions": [
+    {
+      "id": "FF-M-000123",
+      "section": "math",
+      "domain": "Algebra",
+      "skill": "Linear equations in one variable",
+      "difficulty": "medium",
+      "type": "mc",
+      "passage": "",
+      "stem": "If 4x − 7 = 2x + 9, what is the value of x?",
+      "choices": [
+        { "id": "A", "text": "1" },
+        { "id": "B", "text": "4" },
+        { "id": "C", "text": "8" },
+        { "id": "D", "text": "16" }
+      ],
+      "answer": "C",
+      "explanation": {
+        "en": "Subtract 2x from both sides and add 7: 2x = 16, so x = 8. Check: 4(8) − 7 = 25 and 2(8) + 9 = 25.",
+        "uz": "Ikkala tomondan 2x ni ayirib, 7 qoʻshing: 2x = 16, x = 8.",
+        "ru": "Вычтите 2x и прибавьте 7: 2x = 16, x = 8.",
+        "whyWrong": {
+          "A": "Comes from 4x − 2x = 9 − 7: the constants were moved with the wrong sign.",
+          "B": "Divides 16 by 4 instead of by 2.",
+          "D": "Stops at 2x = 16 and forgets to divide by 2."
+        }
+      },
+      "pool": "practice",
+      "city": "tashkent",
+      "source": { "origin": "ff-sat-bank", "ref": "Algebra set 3, item 12", "version": 2 }
+    },
+    {
+      "id": "FF-M-000124",
+      "section": "Math",
+      "domain": "Geometry and Trigonometry",
+      "skill": "Right triangles and trigonometry",
+      "difficulty": 2,
+      "type": "spr",
+      "stem": "In the right triangle shown, the hypotenuse is 10 and one leg is 6. What is the length of the other leg?",
+      "figure": { "kind": "image", "src": "figures/FF-M-000124.svg", "alt": "Right triangle with hypotenuse 10 and one leg 6." },
+      "answer": { "accepted": ["8"] },
+      "explanation": {
+        "en": "By the Pythagorean theorem, 6² + b² = 10², so b² = 64 and b = 8.",
+        "uz": "Pifagor teoremasi: 6² + b² = 10², b = 8.",
+        "ru": "По теореме Пифагора: 6² + b² = 10², b = 8."
+      },
+      "pool": "practice"
+    },
+    {
+      "id": "FF-RW-000501",
+      "section": "Reading and Writing",
+      "domain": "Craft and Structure",
+      "skill": "Words in context",
+      "difficulty": "hard",
+      "type": "mc",
+      "passage": "The committee had hoped the new data would ______ its earlier estimate, but the figures pointed in the opposite direction.",
+      "stem": "Which choice completes the text with the most logical and precise word?",
+      "choices": ["corroborate", "anticipate", "embellish", "circumvent"],
+      "answer": "A",
+      "explanation": {
+        "en": "'Hoped' plus 'but the figures pointed in the opposite direction' means the committee wanted confirmation: corroborate.",
+        "uz": "Qoʻmita tasdiq kutgan edi — corroborate (tasdiqlamoq).",
+        "ru": "Комитет надеялся на подтверждение — corroborate (подтверждать).",
+        "whyWrong": { "B": "Data cannot anticipate an estimate.", "C": "Embellish means to decorate or exaggerate.", "D": "Circumvent means to get around something." }
+      },
+      "pool": "trial"
+    }
+  ]
+}

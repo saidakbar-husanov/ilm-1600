@@ -1,0 +1,34 @@
+{
+  "name": "ilm-1600",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ilm 1600 — a 3D SAT learning journey from Tashkent to New York",
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs --serve",
+    "start": "node dist/server.mjs",
+    "build:demo": "node build.mjs --demo",
+    "build": "node build.mjs",
+    "build:single": "node build.mjs --single",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test tests/engine.test.ts tests/content.test.ts tests/server.test.ts",
+    "test:e2e": "node build.mjs --demo && node build.mjs && node tests/e2e/accounts.e2e.mjs && node tests/e2e/tashkent.e2e.mjs && node --import tsx tests/e2e/journey.e2e.mjs && node --import tsx tests/e2e/gameplay.e2e.mjs",
+    "simulate": "node --import tsx tools/simulate.ts",
+    "import": "node --import tsx tools/import-questions.ts",
+    "server": "node --import tsx server/server.ts"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "tsx": "^4.23.0",
+    "typescript": "^6.0.3"
+  },
+  "engines": { "node": ">=22.13" }
+}

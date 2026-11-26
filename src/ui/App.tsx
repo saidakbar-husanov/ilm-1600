@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { STUDENTS, STUDENT_BY_ID } from '../content/characters';
+import { CITY_BY_ID, MISSIONS, SIGNATURE_BY_CITY } from '../content/cities';
+import { t } from '../content/i18n';
+import { activePack } from '../content/mentors';
+import type { CompleteResult } from '../engine/game';
+import { cityForLevel, isCityUnlocked, overallLevel } from '../engine/levels';
+import { nextAction, type RouteStop } from '../engine/routes';
+import { newId } from '../engine/rules';
+import type { CityId, Section } from '../engine/types';
+import { webgl2Available } from '../gfx/renderer';
+import type { Interactable, WorldNpc } from '../gfx/world';
+import { AuthScreen } from './Auth';
+import { CharacterSelect } from './CharacterSelect';
+import { Icon, Toasts, toast, useReducedMotion } from './common';
+import { DevPreview } from './DevPreview';
+import { useDeviceMode } from './device';
+import { MissionRunner } from './MissionRunner';
+import { Hud, Intro, LandmarkCard, MapSheet, MeSheet, MissionsSheet, TodaySheet, WordsSheet } from './Panels';
+import { auth, createAccountStore, createDeviceStore, JourneyStore, serverAvailable, useJourney, type User } from './store';
+import { TrialScreen } from './Trial';
+import { WorldView, type WorldHandle } from './WorldView';
+
+/** Set at build time: 'server' (accounts, scoring on the server) or 'demo' (saves on this device). */
+declare const __ILM_MODE__: 'server' | 'demo';
+const MODE: 'server' | 'demo' = typeof __ILM_MODE__ === 'undefined' ? 'demo' : __ILM_MODE__;
+
+export function App() {
+  const [hash, setHash] = useState(() => location.hash);
+  const [phase, setPhase] = useState<'boot' | 'auth' | 'game' | 'error' | 'offline'>('boot');
+  const [store, setStore] = useState<JourneyStore | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  useEffect(() => { const on = () => setHash(location.hash); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
+  const dev = hash === '#dev';
+  const enter = useCallback(async (u: User) => {
+    try {
+      const s = await createAccountStore();
+      s.onSignedOut = () => { setStore(null); setUser(null); setPhase('auth'); };
+      setUser(u);
+      setStore(s);
+      setPhase('game');
+    } catch {
+      setPhase('error');
+    }
+  }, []);
+  useEffect(() => {
+    if (dev || phase !== 'boot') return;
+    if (MODE === 'demo') { setStore(createDeviceStore()); setPhase('game'); return; }
+    (async () => {
+      // The server build carries no answer keys, so it never falls back to a device-only demo.
+      if (!(await serverAvailable())) { setPhase('offline'); return; }
+      const u = await auth.me();
+      if (u) await enter(u); else setPhase('auth');
+    })();
+  }, [dev, phase, enter]);
+  if (dev) return <DevPreview />;
+  if (phase === 'boot') return <div className="boot" role="status">Ilm 1600</div>;
+  if (phase === 'auth') return <AuthScreen onDone={enter} />;
+  if (phase === 'offline') return <div className="boot"><p>Can’t reach the Ilm 1600 server. Check your connection and try again.</p><button className="btn primary" onClick={() => setPhase('boot')}>Try again</button></div>;
+  if (phase === 'error' || !store) return <div className="boot"><p>Could not load your journey.</p><button className="btn" onClick={() => setPhase('boot')}>Try again</button></div>;
+  return <Game store={store} user={user} onSignOut={async () => { await auth.signOut(); setStore(null); setUser(null); setPhase('auth'); }} />;
+}
+
+function autoLite(): boolean {
+  if (!webgl2Available()) return true;
+  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  return (nav.deviceMemory ?? 8) <= 2 || !!nav.connection?.saveData;
+}
+
+function signatureLandmark(city: CityId) {
+  return MISSIONS.find((m) => m.id === SIGNATURE_BY_CITY[city])!.landmark;
+}
+
+/** Mentors wait at the city's story mission; the other three students are around the city. */
+function cityNpcs(city: CityId, playerId: string): WorldNpc[] {
+  const pack = activePack();
+  const sig = signatureLandmark(city);
+  const others = CITY_BY_ID.get(city)!.landmarks.map((l) => l.id).filter((id) => id !== sig);
+  const mentors: WorldNpc[] = (['sage', 'spark', 'challenger'] as const).map((role) => ({ id: role, name: pack.mentors[role].name, landmark: sig, role: 'mentor', look: pack.mentors[role].look }));
+  const mates: WorldNpc[] = STUDENTS.filter((s) => s.id !== playerId).map((s, i) => ({ id: s.id, name: s.name, landmark: others[i % others.length], role: 'classmate', look: s.look }));
+  return [...mentors, ...mates];
+}
+
+export function Game({ store, sandboxBanner, user, onSignOut }: { store: JourneyStore; sandboxBanner?: React.ReactNode; user?: User | null; onSignOut?: () => void }) {
+  const state = useJourney(store);
+  const ctx = useMemo(() => store.ctx(), [store, state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lang = state.language;
+  const reduced = useReducedMotion(state.settings.reducedMotion);
+  const device = useDeviceMode(state.settings.device ?? 'auto');
+  const [glFailed, setGlFailed] = useState(false);
+  const lite = state.settings.liteMode === 'on' || (state.settings.liteMode === 'auto' && autoLite()) || glFailed;
+  const phone = device === 'phone';
+
+  const startCity: CityId = isCityUnlocked(state, state.location.city) ? state.location.city : cityForLevel(overallLevel(state));
+  const [city, setCity] = useState<CityId>(startCity);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [npcIntro, setNpcIntro] = useState<{ name: string; line: string } | null>(null);
+  const [sheet, setSheet] = useState<string | null>(null);
+  const [runOpen, setRunOpen] = useState(false);
+  const [trialId, setTrialId] = useState<string | null>(null);
+  const [intro, setIntro] = useState(!state.onboarding.seenIntro);
+  const [choosing, setChoosing] = useState(false);
+  const [objective, setObjective] = useState<string | null>(null);
+  const [, tick] = useState(0);
+  const world = useRef<WorldHandle | null>(null);
+  const resumeOnArrive = useRef<string | null>(null);
+  const startOnArrive = useRef<{ missionId: string; options?: RouteStop['options'] } | null>(null);
+  useEffect(() => { document.documentElement.style.setProperty('--text-scale', String(state.settings.textScale)); }, [state.settings.textScale]);
+  useEffect(() => { document.documentElement.classList.toggle('reduced', reduced); }, [reduced]);
+
+  const student = STUDENT_BY_ID.get(state.settings.character as 'ruxshona') ?? STUDENTS[0];
+  const playerLook = useMemo(() => ({ ...student.look, outfit: state.settings.avatar && state.settings.character ? state.settings.avatar : student.look.outfit }), [student, state.settings.avatar, state.settings.character]);
+  const npcs = useMemo(() => cityNpcs(city, student.id), [city, student.id]);
+  const activeRun = state.activeRunId ? state.runs[state.activeRunId] : undefined;
+  const worldMode = !lite;
+
+  // Missions started elsewhere (developer preview) open the runner too.
+  const lastRun = useRef(state.activeRunId);
+  useEffect(() => {
+    if (state.activeRunId && state.activeRunId !== lastRun.current && activeRun && !activeRun.completedAt) {
+      if (activeRun.city !== city) setCity(activeRun.city);
+      setIntro(false);
+      setRunOpen(true);
+    }
+    lastRun.current = state.activeRunId;
+  }, [state.activeRunId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const start = async (missionId: string, options?: RouteStop['options']) => {
+    const def = MISSIONS.find((m) => m.id === missionId)!;
+    if (activeRun && !activeRun.completedAt && activeRun.missionId === missionId) { setRunOpen(true); setSheet(null); setSelected(null); return; }
+    if (activeRun && !activeRun.completedAt) toast(`Left “${activeRun.title}”. Your answers there are kept.`);
+    const r = await store.dispatch({ type: 'startMission', missionId, runId: newId('run'), options });
+    if (!r.ok) { toast(r.error); return; }
+    setSheet(null);
+    setSelected(null);
+    setObjective(null);
+    if (def.city !== city) setCity(def.city);
+    setRunOpen(true);
+    if (!state.onboarding.seenIntro) store.dispatch({ type: 'markOnboarding', key: 'seenIntro' });
+  };
+  const startTrial = async (section: Section) => {
+    const id = newId('trial');
+    const r = await store.dispatch({ type: 'startTrial', section, trialRunId: id });
+    if (!r.ok) { toast(r.error); return; }
+    setSheet(null);
+    setTrialId(id);
+  };
+  const travelCity = (c: CityId) => {
+    setCity(c);
+    setSelected(null);
+    setSheet(null);
+    setObjective(null);
+    store.dispatch({ type: 'setLocation', city: c, landmark: CITY_BY_ID.get(c)!.hub });
+  };
+  const taxiTo = (lm: string) => {
+    setSelected(null);
+    setSheet(null);
+    world.current?.teleport(lm);
+    if (objective === lm) setObjective(null);
+    store.dispatch({ type: 'setLocation', city, landmark: lm, pos: world.current?.position() });
+    tick((n) => n + 1);
+  };
+  const onCompleted = (r: CompleteResult, unlock?: string) => {
+    if (unlock) toast(`Unlocked: ${CITY_BY_ID.get(activeRun?.city ?? city)?.unlock.title ?? unlock}`, 'city');
+    if (r.newActiveDay) toast(`Active day ${state.activeDays.length + 1} counted`, 'level');
+  };
+  const onInteract = (i: Interactable) => {
+    if (runOpen || trialId || sheet) return;
+    const mate = STUDENT_BY_ID.get(i.id as 'madina');
+    const mentor = (['sage', 'spark', 'challenger'] as const).find((r) => r === i.id);
+    setNpcIntro(i.kind === 'npc' ? { name: i.name ?? '', line: mate ? mate.greeting : mentor ? activePack().mentors[mentor].intro : '' } : null);
+    setSelected(i.landmark);
+    if (objective === i.landmark) setObjective(null);
+  };
+  const onArrive = (lm: string) => {
+    if (lm !== objective) return;
+    setObjective(null);
+    store.dispatch({ type: 'setLocation', city, landmark: lm });
+    if (resumeOnArrive.current) { resumeOnArrive.current = null; setRunOpen(true); return; }
+    if (startOnArrive.current) { const s = startOnArrive.current; startOnArrive.current = null; start(s.missionId, s.options); return; }
+    setSelected(lm);
+  };
+
+  const na = nextAction(state, ctx);
+  const nextDef = na.missionId ? MISSIONS.find((m) => m.id === na.missionId) : undefined;
+  const onNext = () => {
+    if (na.kind === 'resume' && activeRun) { if (activeRun.city !== city) setCity(activeRun.city); setRunOpen(true); return; }
+    if (nextDef && worldMode && nextDef.steps && nextDef.city === city && world.current && world.current.distanceTo(nextDef.landmark) > 45) {
+      startOnArrive.current = { missionId: nextDef.id, options: na.options };
+      setObjective(nextDef.landmark);
+      toast(`Walk to the light — ${CITY_BY_ID.get(city)!.landmarks.find((l) => l.id === nextDef.landmark)?.name}. Or take a taxi.`);
+      return;
+    }
+    if (na.missionId) start(na.missionId, na.options);
+    else setSheet('today');
+  };
+  const nextLabel = na.kind === 'resume' ? t('continue') : na.label;
+  const nextSub = na.kind === 'resume' && activeRun ? `${activeRun.title} · step ${activeRun.stepIndex + 1} of ${activeRun.steps.length}` : nextDef ? `${nextDef.title} · ~${nextDef.minutes} min` : undefined;
+  const sigDone = state.completedMissions.includes(SIGNATURE_BY_CITY[city]);
+  const showRunner = runOpen && activeRun && !trialId;
+  const finishedRun = runOpen && !activeRun ? Object.values(state.runs).sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))[0] : undefined;
+  const runnerRun = showRunner ? activeRun : finishedRun?.completedAt && Date.now() - finishedRun.completedAt < 3600_000 ? finishedRun : undefined;
+  const saveNote = store.mode === 'device' ? (store.status === 'unavailable' ? 'Demo — saving is unavailable in this browser' : 'Demo — saved on this device only') : store.mode === 'account' ? (store.status === 'offline' ? 'Offline — retrying' : `Saved to ${user?.displayName ?? 'your'} account`) : 'Developer preview · not saved';
+  const firstVisit = !state.onboarding.seenIntro;
+  const spawnLandmark = firstVisit ? signatureLandmark(city) : state.location.city === city && state.location.landmark ? state.location.landmark : CITY_BY_ID.get(city)!.hub;
+  const spawn = !firstVisit && state.worldPos?.city === city ? state.worldPos : undefined;
+  const cityName = (lm: string) => CITY_BY_ID.get(city)!.landmarks.find((l) => l.id === lm)?.name ?? lm;
+  const needCharacter = !state.settings.character || choosing;
+  const overlayOpen = !!(runnerRun || trialId || sheet || selected || needCharacter || intro);
+
+  return (
+    <div className={`game ${runnerRun || trialId ? 'running' : ''} ${lite ? 'lite' : 'world'} device-${device}`} data-device={device}>
+      {sandboxBanner}
+      {lite ? (
+        <LiteCity cityId={city} state={state} selected={selected} onSelect={(lm) => setSelected(lm)} />
+      ) : (
+        <WorldView
+          city={city} completed={sigDone} quality={phone ? 'low' : 'high'} device={device} reduced={reduced}
+          paused={(phone && !!runnerRun) || !!trialId || needCharacter}
+          overlay={!!(runnerRun || trialId || sheet || selected || intro)}
+          playerLook={playerLook} npcs={npcs} spawn={spawn} spawnLandmark={spawnLandmark} objective={objective}
+          onReady={(h) => { world.current = h; tick((n) => n + 1); }}
+          onNear={() => undefined}
+          onInteract={(i) => { if (!overlayOpen || selected) onInteract(i); }}
+          onArrive={onArrive}
+          onPosition={(lm, pos) => { if (!runnerRun) store.dispatch({ type: 'setLocation', city, landmark: lm, pos }); }}
+          onFail={() => setGlFailed(true)}
+        />
+      )}
+      {!(runnerRun && phone) && !needCharacter && (
+        <Hud state={state} cityId={city} nextLabel={nextLabel} nextSub={nextSub} onNext={onNext} onSheet={setSheet} saveNote={saveNote} />
+      )}
+      {objective && worldMode && !runnerRun && (
+        <button className="taxi" onClick={() => { const lm = objective; if (startOnArrive.current || resumeOnArrive.current) onArrive(lm); taxiTo(lm); }}><Icon name="map" size={16} /> Taxi to {cityName(objective)}</button>
+      )}
+      {selected && !runnerRun && (
+        <LandmarkCard state={state} ctx={ctx} cityId={city} landmarkId={selected} npc={npcIntro} onStart={start} onClose={() => { setSelected(null); setNpcIntro(null); }}
+          onTravel={(lm) => { if (worldMode) taxiTo(lm); else setSelected(lm); }} />
+      )}
+      {needCharacter && (
+        <CharacterSelect current={state.settings.character} colour={state.settings.avatar} onCancel={state.settings.character ? () => setChoosing(false) : undefined}
+          onPick={(id, colour) => { store.dispatch({ type: 'setSettings', patch: { character: id, avatar: colour } }); setChoosing(false); }} />
+      )}
+      {intro && !needCharacter && !runnerRun && <Intro state={state} store={store} player={student.name} onStart={() => { setIntro(false); start(SIGNATURE_BY_CITY[city]); }} onDismiss={() => { setIntro(false); store.dispatch({ type: 'markOnboarding', key: 'seenIntro' }); }} />}
+      {sheet === 'map' && <MapSheet state={state} current={city} onTravel={travelCity} onClose={() => setSheet(null)} onLandmark={(lm) => { setSheet(null); if (worldMode) taxiTo(lm); else setSelected(lm); }} />}
+      {sheet === 'today' && <TodaySheet state={state} ctx={ctx} store={store} onStart={start} onClose={() => setSheet(null)} />}
+      {sheet === 'missions' && <MissionsSheet state={state} ctx={ctx} cityId={city} onStart={start} onClose={() => setSheet(null)} />}
+      {sheet === 'words' && <WordsSheet state={state} store={store} onClose={() => setSheet(null)} />}
+      {sheet === 'me' && <MeSheet state={state} store={store} user={user ?? null} onSignOut={onSignOut} onChangeCharacter={() => { setSheet(null); setChoosing(true); }} onClose={() => setSheet(null)} onStartTrial={startTrial} onStart={start} />}
+      {runnerRun && (
+        <MissionRunner key={runnerRun.id} store={store} state={state} runId={runnerRun.id} lang={lang} reduced={reduced} lite={lite}
+          onClose={() => setRunOpen(false)} onFlyTo={() => undefined} onCompleted={onCompleted}
+          travel={worldMode && world.current ? {
+            distanceTo: (lm) => world.current?.distanceTo(lm) ?? 0,
+            name: cityName,
+            walk: (lm) => { resumeOnArrive.current = runnerRun.id; setObjective(lm); setRunOpen(false); },
+            taxi: (lm) => taxiTo(lm),
+          } : undefined} />
+      )}
+      {trialId && state.trialRuns[trialId] && <TrialScreen store={store} state={state} trialRunId={trialId} lang={lang} onClose={() => setTrialId(null)} />}
+      <Toasts />
+    </div>
+  );
+}
+
+/** Lightweight map mode: no WebGL, every mission still playable. */
+function LiteCity({ cityId, state, selected, onSelect }: { cityId: CityId; state: ReturnType<typeof useJourney>; selected: string | null; onSelect: (l: string) => void }) {
+  const city = CITY_BY_ID.get(cityId)!;
+  const here = state.location.city === cityId ? state.location.landmark : city.hub;
+  return (
+    <div className={`lite-city lite-${cityId}`}>
+      <svg className="lite-skyline" viewBox="0 0 400 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true">{SKYLINES[cityId]}</svg>
+      <ul className="lite-landmarks" aria-label={`${city.name} landmarks`}>
+        {city.landmarks.map((l) => (
+          <li key={l.id}>
+            <button className={`lite-lm ${selected === l.id ? 'on' : ''}`} onClick={() => onSelect(l.id)}>
+              <strong>{l.name}</strong>
+              <span className="fine">{l.blurb}</span>
+              {here === l.id && <span className="you"><Icon name="me" size={14} /> You are here</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const SKYLINES: Record<CityId, React.ReactNode> = {
+  tashkent: <g className="sil"><path d="M0 120V96h30v-8h24v32zM60 120V78q30-34 60 0v42zM130 120V90h40v30zM180 120V60h40v60z" /><path d="M250 120l4-60h4l2-40 2 40h4l4 60z" /><circle cx="258" cy="66" r="7" /><path d="M300 120V86h70v34z" /></g>,
+  astana: <g className="sil"><path d="M40 120l40-70 40 70zM150 120V70h6l8-30 8 30h6v50z" /><circle cx="164" cy="34" r="12" /><path d="M220 120V40h22v80zM250 120V58h20v62zM300 120q30-50 60 0z" /></g>,
+  dubai: <g className="sil"><path d="M120 120V60l10-4V30l6-4V8l2-8 2 8v18l6 4v26l10 4v60zM40 120V70h20v50zM200 120V40h10v60h50V40h10v80zM300 120q10-90 40-60l-10 60z" /></g>,
+  london: <g className="sil"><path d="M30 120V44l8-14 8 14v76zM70 120V90h80v30zM180 120q0-60 40-60t40 60z" /><circle cx="300" cy="70" r="40" fill="none" strokeWidth="3" /><path d="M350 120l14-110 14 110z" /></g>,
+  newyork: <g className="sil"><path d="M20 120V60h20v60zM50 120V30h10V10h4v20h10v90zM90 120V50h24v70zM130 120V70h20v50zM160 120l8-110 8 110zM190 120V40h30v80zM230 120V64h24v56zM270 120l6-30h4l6 30z" /><path d="M300 120V80h6l4-14 4 14h6v40z" /></g>,
+};

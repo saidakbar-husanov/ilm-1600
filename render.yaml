@@ -1,0 +1,22 @@
+# One-click hosting on Render (render.com → New → Blueprint → pick this repository).
+# Starter instance + a 1 GB persistent disk for the accounts database. HTTPS is included.
+services:
+  - type: web
+    name: ilm-1600
+    runtime: node
+    plan: starter
+    region: frankfurt
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DB_FILE
+        value: /var/data/ilm1600.db
+      - key: SECURE_COOKIES
+        value: "1"
+      - key: DEFAULT_TZ
+        value: Asia/Tashkent
+    disk:
+      name: ilm-data
+      mountPath: /var/data
+      sizeGB: 1
