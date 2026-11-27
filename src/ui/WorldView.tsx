@@ -13,6 +13,8 @@ export interface WorldHandle {
   teleport(landmark: string): void;
   nearestLandmark(): string;
   position(): { x: number; z: number; heading: number };
+  /** Puts the student next to a point (meeting a groupmate). */
+  teleportXY(x: number, z: number): void;
 }
 
 interface Props {
@@ -36,7 +38,12 @@ interface Props {
   onArrive: (landmark: string) => void;
   onPosition: (landmark: string, pos: { x: number; z: number; heading: number }) => void;
   onFail: () => void;
+  /** Groupmates to draw (read every frame). */
+  remotes?: () => RemoteAvatar[];
+  /** The student's own position, every frame (the multiplayer client throttles what it sends). */
+  onMove?: (x: number, z: number, heading: number, speed: number) => void;
 }
+export interface RemoteAvatar { id: string; name: string; look: MentorLook; key: string; pos: { x: number; z: number; h: number; s: number } | null; hidden?: boolean }
 
 /** The open world: a playable 3D city with the student's character. */
 export function WorldView(p: Props) {
@@ -50,6 +57,8 @@ export function WorldView(p: Props) {
   const [loading, setLoading] = useState(true);
   const [near, setNear] = useState<Interactable | null>(null);
   const [objDist, setObjDist] = useState<number | null>(null);
+  const [mates, setMates] = useState<{ id: string; name: string }[]>([]);
+  const plateRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const city = CITY_BY_ID.get(p.city)!;
   const touch = p.device !== 'laptop';
   // A rebuild gets a fresh <canvas>: the old renderer releases its WebGL context on dispose.
@@ -79,10 +88,11 @@ export function WorldView(p: Props) {
         distanceTo: (id) => w.distanceTo(id),
         teleport: (id) => w.teleportToLandmark(id),
         position: () => ({ x: Math.round(w.player.x * 10) / 10, z: Math.round(w.player.z * 10) / 10, heading: Math.round(w.player.heading * 100) / 100 }),
+        teleportXY: (x, z) => w.teleportTo(x + 1.8, z + 1.2, Math.atan2(-1.8, -1.2)),
         nearestLandmark: () => w.markers.slice().sort((a, b) => Math.hypot(a.pos[0] - w.player.x, a.pos[2] - w.player.z) - Math.hypot(b.pos[0] - w.player.x, b.pos[2] - w.player.z))[0]?.id ?? city.hub,
       });
       setLoading(false);
-      let last = performance.now(), lastPosT = 0, lastNear = '', lastSave = { x: w.player.x, z: w.player.z, t: 0 }, arrivedAt = '';
+      let last = performance.now(), lastPosT = 0, lastNear = '', lastSave = { x: w.player.x, z: w.player.z, t: 0 }, arrivedAt = '', mateSig = '';
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
         const L = live.current;
@@ -95,6 +105,25 @@ export function WorldView(p: Props) {
         scene.update(now / 1000, dt);
         r.resize();
         r.render(scene.statics, scene.root, scene.env, w.mats(r.width / r.height), now / 1000);
+        L.onMove?.(w.player.x, w.player.z, w.player.heading, w.player.speed);
+        // Groupmates: add, move and dress them; name tags scale with distance.
+        const list = L.remotes?.() ?? [];
+        const ids = new Set(list.map((x) => x.id));
+        for (const id of [...w.remotes.keys()]) if (!ids.has(id)) w.removeRemote(id);
+        for (const x of list) w.syncRemote(x.id, x.look, x.key, x.pos, !!x.hidden);
+        const sig = list.filter((x) => w.remotes.has(x.id)).map((x) => `${x.id}:${x.name}`).join('|');
+        if (sig !== mateSig) { mateSig = sig; setMates(list.filter((x) => w.remotes.has(x.id)).map((x) => ({ id: x.id, name: x.name }))); }
+        for (const x of list) {
+          const el = plateRefs.current[x.id];
+          const p3 = w.remoteTagPos(x.id);
+          if (!el) continue;
+          if (!p3) { el.style.opacity = '0'; continue; }
+          const sp = r.toScreen(p3);
+          const d = Math.hypot(p3[0] - w.player.x, p3[2] - w.player.z);
+          const scale = Math.max(0.55, Math.min(1.15, 14 / Math.max(6, d)));
+          el.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y)}px) translate(-50%, -100%) scale(${scale.toFixed(2)})`;
+          el.style.opacity = sp.visible && d < 120 ? String(Math.max(0.45, 1 - d / 140)) : '0';
+        }
         // Floating name tags over characters and landmarks
         for (const m of w.markers) {
           const el = labelRefs.current[m.id];
@@ -187,6 +216,7 @@ export function WorldView(p: Props) {
       <canvas key={buildKey} ref={canvasRef} className="city-canvas" aria-label={`${city.name}. Move with W A S D or the joystick, drag to look around.`} />
       <div className={`labels ${p.paused ? 'hidden' : ''}`} aria-hidden="true">
         {city.landmarks.map((l) => <div key={l.id} ref={(el: HTMLDivElement | null) => { labelRefs.current[l.id] = el; }} className={`world-tag ${l.id === p.objective ? 'obj' : ''}`} style={{ opacity: 0 }}>{l.name}</div>)}
+        {mates.map((m) => <div key={m.id} ref={(el: HTMLDivElement | null) => { plateRefs.current[m.id] = el; }} className="nameplate" data-mate={m.id} style={{ opacity: 0 }}>{m.name}</div>)}
       </div>
       {!p.paused && (
         <>

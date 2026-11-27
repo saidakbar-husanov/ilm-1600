@@ -3,6 +3,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { APPEARANCE_OPTIONS, type Appearance } from '../src/content/appearance';
 import { assignRoles, ROLE_PLANS, roleSteps, togetherSteps, type CoopPattern } from '../src/content/coop';
 import { applyAction, validateResponse, type Action } from '../src/engine/game';
 import { isCityUnlocked } from '../src/engine/levels';
@@ -61,19 +62,7 @@ export const QUICK_MESSAGES: Record<string, string> = {
 };
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const APPEARANCE = {
-  preset: ['ruxshona', 'madina', 'sanjar', 'muhammadamin', 'custom'],
-  body: ['feminine', 'masculine', 'neutral'],
-  face: ['calm', 'bright', 'focused', 'friendly'],
-  skin: ['#f1d1b5', '#e3b796', '#d8a682', '#c99872', '#b8845e', '#9a6a48', '#7a5236', '#5a3a26'],
-  hairStyle: ['short', 'curls', 'bun', 'long', 'scarf', 'buzz', 'ponytail'],
-  hair: ['#120d0a', '#2a1a12', '#4a2e1c', '#6b4a2a', '#a0703c', '#c9a15a', '#8c8c8c', '#7b2f3a'],
-  outfit: ['#c2413a', '#2a6f8f', '#2d8a57', '#5a4fa3', '#d99a1e', '#13a39a', '#3b3f46', '#e6e2d8', '#e86fa0', '#1f3b73'],
-  top: ['tee', 'hoodie', 'jacket', 'robe'],
-  bottom: ['#2b2f36', '#3d3553', '#26324a', '#4a4a4a', '#6b5a45', '#1f2a1f'],
-  accessories: ['glasses', 'backpack', 'headphones', 'cap', 'doppi', 'scarf'],
-} as const;
-export type Appearance = { preset: string; body: string; face: string; skin: string; hairStyle: string; hair: string; outfit: string; top: string; bottom: string; accessories: string[] };
+const APPEARANCE = APPEARANCE_OPTIONS;
 
 function cleanAppearance(a: unknown): Appearance | null {
   if (!a || typeof a !== 'object') return null;
@@ -84,7 +73,7 @@ function cleanAppearance(a: unknown): Appearance | null {
   for (const f of fields) { const v = pick(f); if (!v) return null; out[f] = v; }
   const acc = Array.isArray(x.accessories) ? [...new Set(x.accessories.filter((v): v is string => typeof v === 'string' && (APPEARANCE.accessories as readonly string[]).includes(v)))] : [];
   out.accessories = acc.slice(0, 4);
-  return out as Appearance;
+  return out as unknown as Appearance;
 }
 
 // ------------------------------------------------------------------ types

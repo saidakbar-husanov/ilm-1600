@@ -18,11 +18,17 @@ interface Props {
   lang: Lang;
   reduced: boolean;
   onDone: (done: boolean) => void;
+  /** Team questions: the answer goes to the team privately (no feedback until the reveal). */
+  privateSubmit?: (response: string) => Promise<string | null>;
+  /** Team questions: this student's locked-in answer while the team is still answering. */
+  lockedResponse?: string | null;
+  /** Shown under the choices while locked (who the team is waiting for, the reveal, votes). */
+  teamPanel?: React.ReactNode;
 }
 
 export const attemptIdFor = (runId: string, stepId: string, retry = 0) => `${runId}:${stepId}${retry ? `:r${retry}` : ''}`;
 
-export function QuestionStep({ store, state, run, step, lang, reduced, onDone }: Props) {
+export function QuestionStep({ store, state, run, step, lang, reduced, onDone, privateSubmit, lockedResponse, teamPanel }: Props) {
   const q = useMemo(() => publicQuestion(step.qid)!, [step.qid]);
   const attemptId = run.attempts[step.id];
   const [choice, setChoice] = useState<string>('');
@@ -55,9 +61,17 @@ export function QuestionStep({ store, state, run, step, lang, reduced, onDone }:
   useEffect(() => { onDone(!!fb && (!needsPost || presDone)); }, [fb, presDone, needsPost, onDone]);
 
   const response = q.type === 'mc' ? choice : spr;
+  const locked = !fb && !!lockedResponse;
   const submit = async (retryN = 0) => {
-    if (busy) return;
+    if (busy || locked) return;
     if (!response.trim()) { setError(q.type === 'mc' ? 'Choose an answer first.' : 'Enter an answer.'); return; }
+    if (privateSubmit && !retryN && !fb) {
+      setBusy(true); setError('');
+      const err = await privateSubmit(response.trim());
+      setBusy(false);
+      if (err) setError(err);
+      return;
+    }
     setBusy(true);
     setError('');
     const r = await store.dispatch({ type: 'submitAnswer', attemptId: attemptIdFor(run.id, step.id, retryN), runId: run.id, stepId: step.id, qid: step.qid, response });
@@ -124,11 +138,11 @@ export function QuestionStep({ store, state, run, step, lang, reduced, onDone }:
               {q.type === 'mc' ? (
                 <div className="choices" role="radiogroup" aria-label="Answer choices">
                   {q.choices!.map((c) => {
-                    const chosen = (fb ? fb.attempt.response : choice) === c.id;
+                    const chosen = (fb ? fb.attempt.response : locked ? lockedResponse : choice) === c.id;
                     const correct = fb && fb.correctAnswer === c.id;
                     const champ = pres?.kind === 'debate' ? pres.champions[c.id] : undefined;
                     return (
-                      <button key={c.id} role="radio" aria-checked={chosen} disabled={!!fb} onClick={() => setChoice(c.id)}
+                      <button key={c.id} role="radio" aria-checked={chosen} disabled={!!fb || locked} onClick={() => setChoice(c.id)}
                         className={`choice ${chosen ? 'chosen' : ''} ${fb ? (correct ? 'right' : chosen ? 'wrong' : 'dim') : ''}`}>
                         <span className="cid">{c.id}</span><span className="ctext">{c.text}</span>
                         {champ && <span className="champ"><MentorFace m={activePack().mentors[champ]} size={26} /></span>}
@@ -139,17 +153,18 @@ export function QuestionStep({ store, state, run, step, lang, reduced, onDone }:
               ) : (
                 <div className="spr">
                   <label htmlFor={`spr-${step.id}`}>Your answer</label>
-                  <input id={`spr-${step.id}`} inputMode="decimal" autoComplete="off" value={fb ? fb.attempt.response : spr} disabled={!!fb} onChange={(e) => setSpr(e.target.value)} placeholder="e.g. 12, −4, 3/2, 0.75" />
+                  <input id={`spr-${step.id}`} inputMode="decimal" autoComplete="off" value={fb ? fb.attempt.response : locked ? lockedResponse ?? '' : spr} disabled={!!fb || locked} onChange={(e) => setSpr(e.target.value)} placeholder="e.g. 12, −4, 3/2, 0.75" />
                   <p className="fine">Fractions and decimals are both accepted. No units.</p>
                 </div>
               )}
               {error && <p className="error" role="alert">{error}</p>}
-              {!fb && (
+              {!fb && !locked && (
                 <div className="q-actions">
-                  <button className="btn primary" disabled={busy} onClick={() => submit(0)} aria-busy={busy}>{busy ? 'Checking…' : t('submit')}</button>
-                  {!revealed && <button className="link" onClick={reveal}>Show solution (practice only)</button>}
+                  <button className="btn primary" disabled={busy} onClick={() => submit(0)} aria-busy={busy}>{busy ? 'Checking…' : privateSubmit ? 'Lock in my answer' : t('submit')}</button>
+                  {!revealed && !privateSubmit && <button className="link" onClick={reveal}>Show solution (practice only)</button>}
                 </div>
               )}
+              {!fb && teamPanel}
               {revealed && !fb && (
                 <div className="revealed" role="note">
                   <strong>Solution: {revealed.correctAnswer}.</strong> {revealed.explanation.en}

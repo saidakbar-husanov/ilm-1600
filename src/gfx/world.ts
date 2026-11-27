@@ -18,7 +18,9 @@ export interface WorldOptions {
   spawn?: { x: number; z: number; heading: number };
   spawnLandmark: string;
 }
-export interface Interactable { kind: 'landmark' | 'npc'; id: string; landmark: string; dist: number; name?: string }
+export interface Interactable { kind: 'landmark' | 'npc' | 'car'; id: string; landmark: string; dist: number; name?: string }
+/** Another student in the same group and city. */
+interface Remote { rig: MentorRig; key: string; x: number; z: number; h: number; s: number; tx: number; tz: number; th: number; ts: number; seen: number; hidden: boolean }
 
 const RUN = 9, WALK = 4.5, SPRINT = 16, PLAYER_R = 0.45, CELL = 32;
 
@@ -101,6 +103,8 @@ export class World {
   private beacon: Node;
   private ringNodes = new Map<string, Node>();
   private t = 0;
+  remotes = new Map<string, Remote>();
+  private remoteRoot = new Node();
   minimapImage: HTMLCanvasElement | null = null;
   private mapScale = 1;
 
@@ -165,6 +169,7 @@ export class World {
       root.add(node);
       this.cars.push({ node, seg, lane: rand() < 0.5 ? -1 : 1, t: rand(), speed: 8 + rand() * 5, len: Math.hypot(seg.x1 - seg.x0, seg.z1 - seg.z0) });
     }
+    root.add(this.remoteRoot);
     // Spawn
     const sp = opts.spawn ?? { x: spawnM.pos[0], z: spawnM.pos[2] + 3, heading: Math.PI };
     this.teleportTo(sp.x, sp.z, sp.heading);
@@ -180,6 +185,32 @@ export class World {
   }
   private makeRing(color: string) {
     return this.node((m) => { m.setColor('#ffffff'); m.cyl(0, 0, 0, 2.4, 2.4, 1.6, 32, { caps: false }); m.torus(0, 0.02, 0, 2.4, 0.12, 32, 4); }, { kind: 'unlit', color: hexLin(color), opacity: 0.45, castShadow: false });
+  }
+
+  /** Adds, updates or re-dresses a groupmate; positions are smoothed between network updates. */
+  syncRemote(id: string, look: MentorLook, key: string, pos: { x: number; z: number; h: number; s: number } | null, hidden = false) {
+    let r = this.remotes.get(id);
+    if (r && r.key !== key) { this.remoteRoot.children = this.remoteRoot.children.filter((c) => c !== r!.rig.root); this.remotes.delete(id); r = undefined; }
+    if (!r) {
+      if (!pos) return;
+      const rig = buildMentor(this.r, look, this.opts.quality === 'low' ? 'low' : 'high');
+      this.remoteRoot.add(rig.root);
+      r = { rig, key, x: pos.x, z: pos.z, h: pos.h, s: 0, tx: pos.x, tz: pos.z, th: pos.h, ts: 0, seen: this.t, hidden };
+      this.remotes.set(id, r);
+    }
+    if (pos) { r.tx = pos.x; r.tz = pos.z; r.th = pos.h; r.ts = pos.s; r.seen = this.t; }
+    r.hidden = hidden;
+  }
+  removeRemote(id: string) {
+    const r = this.remotes.get(id);
+    if (!r) return;
+    this.remoteRoot.children = this.remoteRoot.children.filter((c) => c !== r.rig.root);
+    this.remotes.delete(id);
+  }
+  /** Where a groupmate's name tag goes (top of the head), or null if hidden. */
+  remoteTagPos(id: string): V3 | null {
+    const r = this.remotes.get(id);
+    return r && !r.hidden ? [r.x, 2.25, r.z] : null;
   }
 
   teleportTo(x: number, z: number, heading: number) {
@@ -259,6 +290,20 @@ export class World {
     this.playerNode.position = [p.x, 0, p.z];
     this.playerNode.rotation = [0, p.heading, 0];
     this.rig.animate(this.t, { speed: p.speed, dt, air: p.y, reduced: this.opts.reduced });
+    // Groupmates glide toward their latest reported position.
+    for (const r of this.remotes.values()) {
+      const k = Math.min(1, dt * 10);
+      if (Math.hypot(r.tx - r.x, r.tz - r.z) > 25) { r.x = r.tx; r.z = r.tz; } else { r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; }
+      let dh = r.th - r.h;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      r.h += dh * k;
+      r.s += (r.ts - r.s) * k;
+      r.rig.root.visible = !r.hidden;
+      r.rig.root.position = [r.x, 0, r.z];
+      r.rig.root.rotation = [0, r.h, 0];
+      r.rig.animate(this.t, { speed: r.s, dt, reduced: this.opts.reduced });
+    }
     // Named characters turn to face a nearby player and talk
     for (const n of this.named) {
       const d = Math.hypot(n.pos[0] - p.x, n.pos[2] - p.z);

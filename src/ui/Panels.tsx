@@ -23,7 +23,7 @@ type Start = (missionId: string, options?: RouteStop['options']) => void;
 // ---------------------------------------------------------------------------
 // Compact HUD: city, both section levels, one obvious next action
 
-export function Hud({ state, cityId, nextLabel, nextSub, onNext, onSheet, saveNote }: { state: PlayerState; cityId: CityId; nextLabel: string; nextSub?: string; onNext: () => void; onSheet: (s: string) => void; saveNote: string }) {
+export function Hud({ state, cityId, nextLabel, nextSub, onNext, onSheet, saveNote, extraNav = [] }: { state: PlayerState; cityId: CityId; nextLabel: string; nextSub?: string; onNext: () => void; onSheet: (s: string) => void; saveNote: string; extraNav?: { key: string; icon: string; label: string; badge?: number }[] }) {
   const m = sectionStatus(state, 'math'), r = sectionStatus(state, 'rw');
   const city = CITY_BY_ID.get(cityId)!;
   const lang = state.language;
@@ -51,6 +51,7 @@ export function Hud({ state, cityId, nextLabel, nextSub, onNext, onSheet, saveNo
             const s = tt(key as 'map', lang);
             return <button key={icon} className="nav-btn" onClick={() => onSheet(icon)}><Icon name={icon} /><span>{s.en}</span></button>;
           })}
+          {extraNav.map((x) => <button key={x.key} className="nav-btn" onClick={() => onSheet(x.key)} aria-label={x.badge ? `${x.label} (${x.badge} new)` : x.label}><Icon name={x.icon} /><span>{x.label}</span>{!!x.badge && <i className="badge-dot">{x.badge > 9 ? '9+' : x.badge}</i>}</button>)}
         </nav>
         <p className="save-note">{saveNote}</p>
       </footer>

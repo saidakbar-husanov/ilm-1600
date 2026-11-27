@@ -11,6 +11,8 @@ import { BridgeParabola, CylinderVolume, SubwayData, TowerTrig } from './explain
 import { QuestionStep } from './QuestionStep';
 import { DialogueStep, FareSlider, MentorMistakeStep, ReviewStep, UnlockStep, VocabStep, type StepCtx, type Widen } from './steps';
 import type { JourneyStore } from './store';
+import type { MpClient } from '../mp/client';
+import { RoleCard, TeamGate, TeamStrip, TogetherStep } from './Coop';
 
 interface Props {
   store: JourneyStore;
@@ -24,13 +26,15 @@ interface Props {
   onCompleted: (r: CompleteResult, unlock?: string) => void;
   /** Open-world travel: steps set in another place ask the student to walk there (or take a taxi). */
   travel?: { distanceTo(lm: string): number; name(lm: string): string; walk(lm: string): void; taxi(lm: string): void };
+  /** Live team connection (team missions). */
+  mp?: MpClient | null;
 }
 
 const TRAVEL_RADIUS = 45;
 
-const STEP_LABEL: Record<string, string> = { dialogue: 'Story', question: 'Question', interactive: 'Explore', 'mentor-mistake': 'Mentor', vocab: 'Words', review: 'Review', unlock: 'Unlock' };
+const STEP_LABEL: Record<string, string> = { dialogue: 'Story', question: 'Question', interactive: 'Explore', 'mentor-mistake': 'Mentor', vocab: 'Words', review: 'Review', unlock: 'Unlock', role: 'Your role', team: 'Team' };
 
-export function MissionRunner({ store, state, runId, lang, reduced, lite, onClose, onFlyTo, onCompleted, travel }: Props) {
+export function MissionRunner({ store, state, runId, lang, reduced, lite, onClose, onFlyTo, onCompleted, travel, mp }: Props) {
   const run = state.runs[runId];
   const idx = run.stepIndex;
   const step = run.steps[idx];
@@ -81,6 +85,14 @@ export function MissionRunner({ store, state, runId, lang, reduced, lite, onClos
             <div><strong>+{xp}</strong><span>XP</span></div>
             <div><strong>{state.activeDays.length}</strong><span>active days of 60</span></div>
           </div>
+          {s?.coins && s.coins.total > 0 && (
+            <div className="coin-award" role="status">
+              <p><strong>+{s.coins.total} Ilm Coins</strong> <span className="fine">(balance {s.coins.balance})</span></p>
+              <ul className="plain fine">{s.coins.lines.map((l) => <li key={l.label}>{l.label}: +{l.coins}</li>)}</ul>
+              <p className="fine">Coins are for the city shop only. They never change your levels, XP or credit.</p>
+            </div>
+          )}
+          {run.coop && <p className="fine">Team mission: the shared outcome is unlocked for everyone who finished, but each student’s credit came only from their own answers.</p>}
           {s && (s.dayCounted
             ? <p className="ok-note">{s.newActiveDay ? `Active day counted: ${s.day}.` : `Today (${s.day}) is already counted — this mission adds to it.`}</p>
             : <p className="fine">This mission had {s.scoredCount} scored question{s.scoredCount === 1 ? '' : 's'}; a day counts after a mission with at least five scored questions.</p>)}
@@ -126,6 +138,7 @@ export function MissionRunner({ store, state, runId, lang, reduced, lite, onClos
         {store.mode === 'account' && <ReportIssue run={run} />}
         <button className="icon-btn" onClick={onClose} aria-label="Close mission (progress is saved)"><Icon name="close" /></button>
       </header>
+      {run.coop && <TeamStrip mp={mp ?? null} run={run} />}
       <ol className="dots" aria-label="Mission steps">
         {run.steps.map((s, i) => (
           <li key={s.id} className={`${i < idx ? 'done' : ''} ${i === idx ? 'now' : ''} k-${s.kind}`} title={STEP_LABEL[s.kind]} aria-current={i === idx ? 'step' : undefined}><span className="sr">{STEP_LABEL[s.kind]} {i + 1}</span></li>
@@ -134,7 +147,10 @@ export function MissionRunner({ store, state, runId, lang, reduced, lite, onClos
       {(step.kind === 'dialogue' || step.kind === 'mentor-mistake' || step.kind === 'unlock') && <MentorStage speaker={speaker.who} talking={speaker.talking} lite={lite} reduced={reduced} />}
       <div className="runner-body" ref={bodyRef} tabIndex={-1}>
         {step.kind === 'dialogue' && <DialogueStep key={step.id} c={c} id={step.id} lines={step.lines} />}
-        {step.kind === 'question' && <QuestionStep key={step.id} store={store} state={state} run={run} step={step} lang={lang} reduced={reduced} onDone={setCanNext} />}
+        {step.kind === 'question' && !step.together && <QuestionStep key={step.id} store={store} state={state} run={run} step={step} lang={lang} reduced={reduced} onDone={setCanNext} />}
+        {step.kind === 'question' && step.together && <TogetherStep key={step.id} mp={mp ?? null} store={store} state={state} run={run} step={step} lang={lang} reduced={reduced} onDone={setCanNext} />}
+        {step.kind === 'role' && <RoleCard key={step.id} mp={mp ?? null} run={run} step={step} setCanNext={setCanNext} />}
+        {step.kind === 'team' && <TeamGate key={step.id} mp={mp ?? null} run={run} step={step} setCanNext={setCanNext} />}
         {step.kind === 'mentor-mistake' && <MentorMistakeStep key={step.id} c={c} id={step.id} scriptId={step.script} />}
         {step.kind === 'interactive' && step.widget === 'fare-slider' && <FareSlider c={c} id={step.id} />}
         {step.kind === 'interactive' && step.widget === 'tower-trig' && <TowerTrig c={c} id={step.id} lite={lite} />}

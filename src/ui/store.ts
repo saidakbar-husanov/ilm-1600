@@ -176,6 +176,19 @@ export class JourneyStore {
     }
   }
 
+  /** Reload the saved journey (account mode): the server changed it, e.g. a team answer was applied. */
+  async refresh() {
+    if (this.mode !== 'account') return;
+    const run = this.queue.then(async () => {
+      const r = await call('/journey/state');
+      if (!r.ok) return;
+      const s = normalizeState(await r.json(), Date.now());
+      if (s) { this.state = s; this.emit(); }
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Replace the whole state (sandbox presets only). */
   replace(s: PlayerState) {
     if (this.mode !== 'sandbox') return;

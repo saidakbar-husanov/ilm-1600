@@ -19,7 +19,12 @@ import { MissionRunner } from './MissionRunner';
 import { Hud, Intro, LandmarkCard, MapSheet, MeSheet, MissionsSheet, TodaySheet, WordsSheet } from './Panels';
 import { auth, createAccountStore, createDeviceStore, JourneyStore, serverAvailable, trackEvent, useJourney, type User } from './store';
 import { TrialScreen } from './Trial';
-import { WorldView, type WorldHandle } from './WorldView';
+import { WorldView, type RemoteAvatar, type WorldHandle } from './WorldView';
+import { lookFromAppearance, presetAppearance, type Appearance } from '../content/appearance';
+import { MpClient } from '../mp/client';
+import { ChatDock, FriendsSheet, useMp } from './Friends';
+import { CharacterCreator } from './Creator';
+import { CITIES } from '../content/cities';
 
 /** Set at build time: 'server' (accounts, scoring on the server) or 'demo' (saves on this device). */
 declare const __ILM_MODE__: 'server' | 'demo';
@@ -98,9 +103,10 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const [selected, setSelected] = useState<string | null>(null);
   const [npcIntro, setNpcIntro] = useState<{ name: string; line: string } | null>(null);
   const [sheet, setSheet] = useState<string | null>(null);
-  const [runOpen, setRunOpen] = useState(false);
+  // A team mission in progress reopens straight away after a reload or reconnect.
+  const [runOpen, setRunOpen] = useState(() => { const r = state.activeRunId ? state.runs[state.activeRunId] : undefined; return !!(r?.coop && !r.completedAt); });
   const [trialId, setTrialId] = useState<string | null>(null);
-  const [intro, setIntro] = useState(!state.onboarding.seenIntro);
+  const [intro, setIntro] = useState(!state.onboarding.seenIntro && !state.activeRunId);
   const [choosing, setChoosing] = useState(false);
   const [objective, setObjective] = useState<string | null>(null);
   const [, tick] = useState(0);
@@ -111,7 +117,29 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   useEffect(() => { document.documentElement.classList.toggle('reduced', reduced); }, [reduced]);
 
   const student = STUDENT_BY_ID.get(state.settings.character as 'ruxshona') ?? STUDENTS[0];
-  const playerLook = useMemo(() => ({ ...student.look, outfit: state.settings.avatar && state.settings.character ? state.settings.avatar : student.look.outfit }), [student, state.settings.avatar, state.settings.character]);
+  // Multiplayer (signed-in students only): group, chat, team missions and synced characters.
+  const mp = useMemo(() => (store.mode === 'account' ? new MpClient() : null), [store]);
+  useMp(mp);
+  const [profile, setProfile] = useState<{ appearance: Appearance | null; nameplate: 'display' | 'username'; displayName: string; username: string } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [savingChar, setSavingChar] = useState(false);
+  const [joinCode] = useState(() => { const c = new URLSearchParams(location.search).get('join'); if (c) history.replaceState(null, '', location.pathname + location.hash); return c; });
+  useEffect(() => {
+    if (!mp) return;
+    mp.onState = () => { void store.refresh(); };
+    mp.onToast = (text) => toast(text);
+    mp.connect();
+    mp.profile().then((p) => setProfile(p)).catch(() => undefined);
+    return () => mp.close();
+  }, [mp, store]);
+  // An invite link skips the first-visit intro and opens the lobby once a character is chosen.
+  useEffect(() => {
+    if (!(joinCode && mp && state.settings.character && !choosing)) return;
+    setIntro(false);
+    if (!state.onboarding.seenIntro) store.dispatch({ type: 'markOnboarding', key: 'seenIntro' });
+    setSheet('friends');
+  }, [joinCode, mp, state.settings.character]); // eslint-disable-line react-hooks/exhaustive-deps
+  const playerLook = useMemo(() => (profile?.appearance ? lookFromAppearance(profile.appearance) : { ...student.look, outfit: state.settings.avatar && state.settings.character ? state.settings.avatar : student.look.outfit }), [profile?.appearance, student, state.settings.avatar, state.settings.character]);
   const npcs = useMemo(() => cityNpcs(city, student.id), [city, student.id]);
   const activeRun = state.activeRunId ? state.runs[state.activeRunId] : undefined;
   const worldMode = !lite;
@@ -120,6 +148,24 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   useEffect(() => { if (store.mode === 'account') trackEvent({ kind: 'city_enter', city, device, lang }); }, [city]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (store.mode === 'account' && glFailed) trackEvent({ kind: 'asset_error', city, device, lang, detail: '3D unavailable; switched to the light map' }); }, [glFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const sessionId = mp?.group?.session?.id;
+  useEffect(() => { if (sessionId && sheet === 'friends' && mp?.group?.session?.participants.includes(mp.you)) setSheet(null); }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const remotes = (): RemoteAvatar[] => {
+    if (!mp?.group) return [];
+    return mp.group.members.filter((m) => m.id !== mp.you && m.online).map((m) => {
+      const p = mp.positions.get(m.id);
+      const a = m.appearance ?? presetAppearance('sanjar');
+      return { id: m.id, name: m.name, look: lookFromAppearance(a), key: JSON.stringify(a), pos: p && p.city === city ? p : null };
+    });
+  };
+  const openTeamRun = () => {
+    const sid = mp?.group?.session?.id;
+    const run = Object.values(state.runs).find((r) => r.coop?.session === sid);
+    if (!run) { void store.refresh(); toast('Loading your part of the mission…'); return; }
+    if (run.city !== city) setCity(run.city);
+    setSheet(null);
+    setRunOpen(true);
+  };
   // Missions started elsewhere (developer preview) open the runner too.
   const lastRun = useRef(state.activeRunId);
   useEffect(() => {
@@ -237,10 +283,13 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onArrive={onArrive}
           onPosition={(lm, pos) => { if (!runnerRun) store.dispatch({ type: 'setLocation', city, landmark: lm, pos }); }}
           onFail={() => setGlFailed(true)}
+          remotes={mp ? remotes : undefined}
+          onMove={mp ? (x, z, h, sp) => mp.sendPos(city, x, z, h, sp) : undefined}
         />
       )}
       {!(runnerRun && phone) && !needCharacter && (
-        <Hud state={state} cityId={city} nextLabel={nextLabel} nextSub={nextSub} onNext={onNext} onSheet={setSheet} saveNote={saveNote} />
+        <Hud state={state} cityId={city} nextLabel={nextLabel} nextSub={nextSub} onNext={onNext} onSheet={setSheet} saveNote={saveNote}
+          extraNav={mp ? [{ key: 'friends', icon: 'friends', label: 'Friends', badge: chatOpen ? 0 : mp.unread }, ...(mp.features.rentals || mp.features.arena ? [{ key: 'shop', icon: 'coin', label: 'Shop' }] : [])] : []} />
       )}
       {objective && worldMode && !runnerRun && (
         <button className="taxi" onClick={() => { const lm = objective; if (startOnArrive.current || resumeOnArrive.current) onArrive(lm); taxiTo(lm); }}><Icon name="map" size={16} /> Taxi to {cityName(objective)}</button>
@@ -254,13 +303,24 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onPick={(id, colour) => { store.dispatch({ type: 'setSettings', patch: { character: id, avatar: colour } }); setChoosing(false); }} />
       )}
       {intro && !needCharacter && !runnerRun && <Intro state={state} store={store} player={student.name} onStart={() => { setIntro(false); start(SIGNATURE_BY_CITY[city]); }} onDismiss={() => { setIntro(false); store.dispatch({ type: 'markOnboarding', key: 'seenIntro' }); }} />}
+      {sheet === 'friends' && mp && (
+        <FriendsSheet mp={mp} lang={lang} unlockedCities={CITIES.filter((c) => isCityUnlocked(state, c.id)).map((c) => c.id)} hasCharacter={!!profile?.appearance} joinCode={joinCode}
+          onClose={() => setSheet(null)} onCreator={() => setSheet('creator')} onOpenMission={openTeamRun}
+          onMeet={worldMode ? (uid) => { const p = mp.positions.get(uid); if (!p || p.city !== city || !world.current) return false; world.current.teleportXY(p.x, p.z); return true; } : undefined} />
+      )}
+      {sheet === 'creator' && mp && profile && (
+        <CharacterCreator initial={profile.appearance ?? presetAppearance(state.settings.character ?? 'ruxshona')} displayName={profile.displayName} username={profile.username} nameplate={profile.nameplate} saving={savingChar}
+          onClose={() => setSheet(mp.group ? 'friends' : null)}
+          onSave={async (a, np) => { setSavingChar(true); try { await mp.saveProfile(a, np); setProfile({ ...profile, appearance: a, nameplate: np }); toast('Character saved.'); setSheet('friends'); } catch (e) { toast((e as Error).message); } finally { setSavingChar(false); } }} />
+      )}
+      {mp && sheet !== 'friends' && sheet !== 'creator' && !needCharacter && <ChatDock mp={mp} lang={lang} touch={device !== 'laptop'} open={chatOpen} onOpen={setChatOpen} />}
       {sheet === 'map' && <MapSheet state={state} current={city} onTravel={travelCity} onClose={() => setSheet(null)} onLandmark={(lm) => { setSheet(null); if (worldMode) taxiTo(lm); else setSelected(lm); }} />}
       {sheet === 'today' && <TodaySheet state={state} ctx={ctx} store={store} onStart={start} onClose={() => setSheet(null)} />}
       {sheet === 'missions' && <MissionsSheet state={state} ctx={ctx} cityId={city} onStart={start} onClose={() => setSheet(null)} />}
       {sheet === 'words' && <WordsSheet state={state} store={store} onClose={() => setSheet(null)} />}
       {sheet === 'me' && <MeSheet state={state} store={store} user={user ?? null} onSignOut={onSignOut} onChangeCharacter={() => { setSheet(null); setChoosing(true); }} onClose={() => setSheet(null)} onStartTrial={startTrial} onStart={start} />}
       {runnerRun && (
-        <MissionRunner key={runnerRun.id} store={store} state={state} runId={runnerRun.id} lang={lang} reduced={reduced} lite={lite}
+        <MissionRunner key={runnerRun.id} store={store} state={state} runId={runnerRun.id} lang={lang} reduced={reduced} lite={lite} mp={mp}
           onClose={() => setRunOpen(false)} onFlyTo={() => undefined} onCompleted={onCompleted}
           travel={worldMode && world.current ? {
             distanceTo: (lm) => world.current?.distanceTo(lm) ?? 0,

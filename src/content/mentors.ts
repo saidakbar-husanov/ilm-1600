@@ -11,7 +11,7 @@ import type { DialogueLine, MentorRole } from '../engine/types';
 export interface MentorLook {
   skin: string;
   hair: string;
-  hairStyle: 'cap' | 'curls' | 'bun' | 'long' | 'scarf' | 'short';
+  hairStyle: 'cap' | 'curls' | 'bun' | 'long' | 'scarf' | 'short' | 'buzz' | 'ponytail';
   bottom?: string;
   scarf?: string;
   cap?: string;
@@ -22,6 +22,12 @@ export interface MentorLook {
   glasses?: boolean;
   beard?: boolean;
   hat?: 'doppi';
+  /** Character-creator choices (students). */
+  body?: 'feminine' | 'masculine' | 'neutral';
+  face?: 'calm' | 'bright' | 'focused' | 'friendly';
+  top?: 'tee' | 'hoodie' | 'jacket' | 'robe';
+  headphones?: boolean;
+  neckScarf?: boolean;
 }
 
 export interface MentorProfile {
