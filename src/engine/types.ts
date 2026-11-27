@@ -94,12 +94,16 @@ export type MissionKind =
 export type StepDef = StepBody & { at?: string };
 type StepBody =
   | { kind: 'dialogue'; id: string; lines: DialogueLine[] }
-  | { kind: 'question'; id: string; qid: string; reviewFor?: string; transferOf?: string }
+  | { kind: 'question'; id: string; qid: string; reviewFor?: string; transferOf?: string; together?: boolean }
   | { kind: 'interactive'; id: string; widget: 'fare-slider' | ExplainerId; prompt?: string }
   | { kind: 'mentor-mistake'; id: string; script: string }
   | { kind: 'vocab'; id: string; items: string[] }
   | { kind: 'review'; id: string }
-  | { kind: 'unlock'; id: string; unlock: string; title: string; body: string };
+  | { kind: 'unlock'; id: string; unlock: string; title: string; body: string }
+  /** Co-op: the student's part in a split-role mission. */
+  | { kind: 'role'; id: string; role: string; title: string; body: string }
+  /** Co-op: waits until every teammate has reached this point (both results are needed). */
+  | { kind: 'team'; id: string; title: string; body: string };
 
 export interface DialogueLine { who: MentorRole; text: string }
 
@@ -154,6 +158,8 @@ export interface MissionRun {
   practiceOnly: boolean;
   countedDay?: string;
   timedSeconds?: number;
+  /** Played with a group: the team session it belongs to, and this student's role. */
+  coop?: { session: string; group: string; pattern: 'together' | 'roles'; role?: string };
 }
 
 // ---------------------------------------------------------------------------

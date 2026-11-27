@@ -89,7 +89,7 @@ export type Action =
   | { type: 'setTimeZone'; timeZone: string }
   | { type: 'setLocation'; city: CityId; landmark: string; pos?: { x: number; z: number; heading: number } }
   | { type: 'markOnboarding'; key: keyof PlayerState['onboarding'] }
-  | { type: 'startMission'; missionId: string; runId: string; options?: { section?: Section; domains?: Domain[] } }
+  | { type: 'startMission'; missionId: string; runId: string; options?: { section?: Section; domains?: Domain[] }; steps?: StepDef[]; coop?: MissionRun['coop'] }
   | { type: 'saveStep'; runId: string; stepIndex: number; patch?: Record<string, unknown> }
   | { type: 'revealSolution'; runId: string; stepId: string }
   | { type: 'submitAnswer'; attemptId: string; runId: string; stepId: string; qid: string; response: string }
@@ -115,6 +115,8 @@ export interface CompleteResult {
   day: string;
   unlock?: string;
   activeDays: number;
+  /** Ilm Coins earned (added by the server; never part of academic progress). */
+  coins?: { lines: { label: string; coins: number }[]; total: number; balance: number; repeated?: boolean };
 }
 
 export interface TrialResult {
@@ -260,7 +262,8 @@ function startMission(d: PlayerState, a: Extract<Action, { type: 'startMission' 
   if (d.activeRunId && d.runs[d.activeRunId] && !d.runs[d.activeRunId].completedAt) {
     d.runs[d.activeRunId].abandonedAt = ctx.now;
   }
-  const built = buildMissionSteps(def, d, ctx, rng(a.runId), a.options);
+  // Team runs arrive with their steps already chosen by the server (same questions for everyone).
+  const built = a.steps ? { steps: a.steps, practiceOnly: false, emptyReason: undefined } : buildMissionSteps(def, d, ctx, rng(a.runId), a.options);
   if (!built.steps.some((s) => s.kind === 'question' || s.kind === 'vocab')) {
     return fail(built.emptyReason ?? 'No questions are available for this mission yet');
   }
@@ -280,6 +283,7 @@ function startMission(d: PlayerState, a: Extract<Action, { type: 'startMission' 
     practiceOnly: replay || built.practiceOnly,
     timedSeconds: def.timedSeconds,
     ...(ctx.release ? { release: ctx.release } : {}),
+    ...(a.coop ? { coop: a.coop } : {}),
   };
   d.runs[run.id] = run;
   d.activeRunId = run.id;
@@ -352,7 +356,7 @@ function completeMission(d: PlayerState, runId: string, ctx: GameContext): Actio
 // ---------------------------------------------------------------------------
 // Submissions
 
-function validateResponse(q: Question, response: string): string | null {
+export function validateResponse(q: Question, response: string): string | null {
   if (q.type === 'mc') {
     const r = response.trim().toUpperCase();
     if (!q.choices?.some((c) => c.id === r)) return 'Choose one of the answers.';

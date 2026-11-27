@@ -15,6 +15,7 @@ import { passwordProblem, publicUser, RateLimiter, setPassword, sha256, signIn, 
 import { createContent } from './content';
 import { createRules } from './rules';
 import { openDb, type Db } from './db';
+import { createMultiplayer } from './mp';
 
 const ALLOWED = new Set(['setLanguage', 'setSettings', 'setTimeZone', 'setLocation', 'markOnboarding', 'startMission', 'saveStep', 'revealSolution', 'submitAnswer', 'reviewMistake', 'completeMission', 'abandonMission', 'vocabAnswer', 'startTrial', 'submitTrialAnswer', 'finishTrial']);
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
@@ -89,6 +90,13 @@ export function createApp(opts: ServerOptions = {}) {
     serial,
     setupCode: () => setupCode,
     clearSetupCode: () => { setupCode = null; },
+  });
+  // Groups, chat, co-op missions, coins, cars and the arena (live connections at /api/mp/ws).
+  const mp = createMultiplayer({
+    db, content, serial,
+    loadState: (id, t) => loadState(id, t),
+    saveState: (id, s, t) => db.putState(id, JSON.stringify(s), t),
+    userForRequest: (req) => userForToken(db, tokenOf(req), Date.now()) ?? null,
   });
   /** Server-side journey events: reliable, and never written for previews or test accounts. */
   function logActionEvents(userId: string, isTest: boolean, action: Action, s: PlayerState, result: { ok: boolean; kind?: string }, before: { unlocks: number; completed: number }, t: number) {
@@ -194,13 +202,24 @@ export function createApp(opts: ServerOptions = {}) {
         const t = Date.now();
         const s = loadState(user.id, t);
         const before = { unlocks: s.unlocks.length, completed: s.completedMissions.length };
+        // Team missions: shared questions go through the team, and nobody finishes before the team's results are in.
+        const blocked = mp.checkAction(user.id, s, action);
+        if (blocked) return { state: s, result: { ok: false as const, error: blocked } };
         // Graded against the release the mission run started with (see content.ctxFor).
         const r = applyAction(s, action, content.ctxFor(s, action as { type: string; runId?: string }, t));
         if (r.state !== s) db.putState(user.id, JSON.stringify(r.state), t);
         logActionEvents(user.id, user.is_test === 1, action, r.state, r.result, before, t);
+        // Ilm Coins for a finished mission (once per run; separate from XP and credit).
+        const coins = mp.afterAction(user.id, r.state, action, r.result);
+        if (coins && r.result.ok && r.result.kind === 'completed') r.result.complete.coins = coins;
         return { state: r.state, result: r.result };
       });
       return json(res, 200, out);
+    }
+    if (path.startsWith('/api/mp/')) {
+      const b = req.method === 'POST' ? await body(req) : {};
+      const r = await mp.handle(req.method ?? 'GET', path, user, b);
+      if (r) return json(res, r.status, r.body);
     }
     // Journey analytics from the game: screens entered and asset problems. Missions are logged above.
     if (path === '/api/journey/event' && req.method === 'POST') {
@@ -281,7 +300,12 @@ export function createApp(opts: ServerOptions = {}) {
       if (status === 500) console.error(e);
     }
   });
-  return { server, db, content, setupCode: () => setupCode };
+  server.on('upgrade', (req, socket, head) => {
+    const path = new URL(req.url ?? '/', 'http://x').pathname;
+    if (path === '/api/mp/ws') mp.onUpgrade(req, socket, head);
+    else socket.destroy();
+  });
+  return { server, db, content, mp, setupCode: () => setupCode };
 }
 
 const isMain = process.argv[1] && /server(\.ts|\.mjs)$/.test(process.argv[1]);
