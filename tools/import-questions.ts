@@ -4,8 +4,8 @@
 // counts by section/domain/difficulty, duplicates, broken figures, missing answers,
 // incomplete explanations, and exactly how many items are still missing for the
 // 2,000-per-section journey and the trial reserve.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
 import { MATH_PRACTICE } from '../src/content/questions-math';
 import { RW_PRACTICE } from '../src/content/questions-rw';
 import { TRIAL_QUESTIONS } from '../src/content/questions-trial';
@@ -27,7 +27,7 @@ const { questions, report } = validateImport(input, {
 });
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
-console.log(`\nF&F SAT import — ${file}`);
+console.log(`\nIlm 1600 import — ${file}`);
 console.log(`Received ${report.received} · accepted ${report.accepted} · rejected ${report.rejected} · duplicates ${report.duplicates.length}\n`);
 for (const sec of ['math', 'rw'] as const) {
   const b = report.bySection[sec], r = report.requirements[sec];
@@ -50,4 +50,16 @@ if (reportPath) { writeFileSync(reportPath, JSON.stringify(report, null, 2)); co
 if (!args.includes('--dry-run')) {
   writeFileSync('src/content/imported-bank.json', JSON.stringify(questions, null, 1));
   console.log(`\nWrote ${questions.length} accepted questions to src/content/imported-bank.json. Rebuild to include them.`);
+  // Image figures: copy each referenced file into public/, which every build ships next to the game.
+  let copied = 0;
+  for (const q of questions) {
+    if (q.figure?.kind !== 'image' || /^(data:|https?:)/.test(q.figure.src) || !figures) continue;
+    const rel = normalize(q.figure.src).replace(/^(\.\.[/\\])+/, '');
+    const from = join(figures, q.figure.src), to = join('public', rel);
+    if (!existsSync(from)) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(from, to);
+    copied++;
+  }
+  if (copied) console.log(`Copied ${copied} figure file(s) into public/ (served at the same paths).`);
 }

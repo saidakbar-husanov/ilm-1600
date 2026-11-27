@@ -4,7 +4,7 @@
 //   node build.mjs --single   → dist/single/index.html (one self-contained demo file)
 //   node build.mjs --serve    → dev server for the demo at http://localhost:5173/
 import * as esbuild from 'esbuild';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const arg = (f) => process.argv.includes(f);
 const single = arg('--single'), serve = arg('--serve'), demo = arg('--demo') || single || serve;
@@ -27,7 +27,7 @@ const common = {
   plugins: demo ? [] : [{ name: 'public-bank', setup(b) { b.onResolve({ filter: /content\/bank$/ }, () => ({ path: new URL('./src/content/bank-public.ts', import.meta.url).pathname })); } }],
 };
 
-const copyPublic = () => { if (existsSync('public')) for (const f of readdirSync('public')) copyFileSync(`public/${f}`, `${out}/${f}`); };
+const copyPublic = () => { if (existsSync('public')) cpSync('public', out, { recursive: true }); };
 
 if (single) {
   const r = await esbuild.build({ ...common, format: 'iife', write: false, outdir: `${out}/assets` });
