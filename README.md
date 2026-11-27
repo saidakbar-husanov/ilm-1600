@@ -205,13 +205,13 @@ The game is already an installable web app: it has a manifest and an icon, so "A
 
 ## Tested
 
-* `npm test`: 28 tests (engine, content, server, accounts and multiplayer). They cover:
+* `npm test`: 29 tests (engine, content, server, accounts and multiplayer). They cover:
   * the progression maths and XP rules
   * duplicate-submission safety and trial gates
   * sign-up validation, cookie flags, sign-in rate limits, write-header checks and settings allow-lists
   * account isolation and server-side scoring
-  * group privacy and removal, hidden answers before the reveal, forged team runs, and coin-ledger idempotency
-* `npm run test:e2e`: 209 Playwright checks in Chromium with software WebGL.
+  * group privacy and removal (the invite code changes), hidden answers before the reveal, forged team runs, coin-ledger idempotency, and refunds for rentals cut short by a restart
+* `npm run test:e2e`: 210 Playwright checks in Chromium with software WebGL.
   * **Accounts:** the real server on laptop 1366×860, tablet 1180×820 (touch) and phone 390×844 (touch). Sign up (and weak-password rejection), choose a character and outfit, walk with keys or joystick, taxi via the map, interact with E or tap, start a mission, check the server saved it, sign out and back in.
   * **Tashkent:** the full first-mission loop on laptop and phone, including walking or taxiing to the Herald mid-mission, refresh-and-resume, and double-click safety.
   * **Journey:** all city transitions, the 3D explainers, trial gates, a Math-only 800 and remediation after a failed trial.

@@ -192,7 +192,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
     if (!mp) return;
     mp.onCarEnd = (e) => { if (e.occupants.includes(mp.you)) { world.current?.leaveCar(true); toast(e.reason); } };
   }, [mp]);
-  const leaveArena = async () => { if (!mp) return; await mp.request({ t: 'arena.leave' }); };
+  const leaveArena = async () => { if (!mp) return; await mp.request({ t: 'arena.leave' }); mp.leaveArenaHere(); };
   const openTeamRun = () => {
     const sid = mp?.group?.session?.id;
     const run = Object.values(state.runs).find((r) => r.coop?.session === sid);
@@ -242,6 +242,9 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const taxiTo = (lm: string) => {
     setSelected(null);
     setSheet(null);
+    // Taking a taxi means getting out of a rented car first (the car stays parked for the group).
+    const seat = mp ? seatOf(mp.you) : undefined;
+    if (mp && seat) { world.current?.leaveCar(); void mp.request({ t: 'car.exit', rentalId: seat.rentalId }); }
     world.current?.teleport(lm);
     if (objective === lm) setObjective(null);
     store.dispatch({ type: 'setLocation', city, landmark: lm, pos: world.current?.position() });
@@ -364,7 +367,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onSave={async (a, np) => { setSavingChar(true); try { await mp.saveProfile(a, np); setProfile({ ...profile, appearance: a, nameplate: np }); toast('Character saved.'); setSheet('friends'); } catch (e) { toast((e as Error).message); } finally { setSavingChar(false); } }} />
       )}
       {mp && sheet !== 'friends' && sheet !== 'creator' && !needCharacter && <ChatDock mp={mp} lang={lang} touch={device !== 'laptop'} open={chatOpen} onOpen={setChatOpen} />}
-      {sheet === 'shop' && mp && <ShopSheet mp={mp} city={city} onClose={() => setSheet(null)} onEnterArena={async () => { const r = await mp.request({ t: 'arena.join' }); if (r.ok) setSheet(null); else toast(r.error); }} />}
+      {sheet === 'shop' && mp && <ShopSheet mp={mp} city={city} onClose={() => setSheet(null)} onEnterArena={async () => { const seat = seatOf(mp.you); if (seat) { world.current?.leaveCar(); await mp.request({ t: 'car.exit', rentalId: seat.rentalId }); } const r = await mp.request({ t: 'arena.join' }); if (r.ok) setSheet(null); else toast(r.error); }} />}
       {sheet === 'map' && <MapSheet state={state} current={city} onTravel={travelCity} onClose={() => setSheet(null)} onLandmark={(lm) => { setSheet(null); if (worldMode) taxiTo(lm); else setSelected(lm); }} />}
       {sheet === 'today' && <TodaySheet state={state} ctx={ctx} store={store} onStart={start} onClose={() => setSheet(null)} />}
       {sheet === 'missions' && <MissionsSheet state={state} ctx={ctx} cityId={city} onStart={start} onClose={() => setSheet(null)} />}

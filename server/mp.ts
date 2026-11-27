@@ -148,7 +148,11 @@ export function createMultiplayer(deps: MpDeps) {
     config = c;
     // Switching a feature off takes effect for everyone at once.
     if (!c.features.arena) for (const g of live.values()) if (g.arena) endArena(g, 'The arena was closed.');
-    if (!c.features.rentals) for (const car of [...cars.values()]) endCar(car, 'Car rentals were switched off. You are back on foot.');
+    if (!c.features.rentals) for (const car of [...cars.values()]) {
+      endCar(car, 'Car rentals were switched off. You are back on foot, and your coins are back.');
+      const r = raw.prepare('SELECT price FROM mp_rentals WHERE id = ?').get(car.rentalId) as { price: number } | undefined;
+      if (r && r.price > 0) ledger(car.ownerId, r.price, 'shop.refund', `refund:${car.rentalId}`, { rentalId: car.rentalId, carId: car.type, reason: 'Car rentals were switched off.' });
+    }
     broadcastAll({ t: 'features', features: publicFeatures() });
   }
   const publicFeatures = () => ({ ...config.features, quick: QUICK_MESSAGES, groupSize: config.groupSize });
@@ -189,6 +193,7 @@ export function createMultiplayer(deps: MpDeps) {
       if (bal + delta < 0) return { ok: false as const, error: `Not enough Ilm Coins: this costs ${-delta} and you have ${bal}.`, balance: bal };
       raw.prepare('INSERT INTO coin_balance(user_id, balance) VALUES(?, ?) ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance').run(uid, bal + delta);
       const r = raw.prepare('INSERT INTO coin_ledger(user_id, delta, balance_after, kind, ref, detail, at, by) VALUES(?,?,?,?,?,?,?,?)').run(uid, delta, bal + delta, kind, ref, JSON.stringify(detail), now(), by);
+      sendUser(uid, { t: 'coins', coins: bal + delta });
       return { ok: true as const, balance: bal + delta, entry: { id: Number(r.lastInsertRowid), delta, detail }, repeated: false };
     });
   }
@@ -294,7 +299,15 @@ export function createMultiplayer(deps: MpDeps) {
     if (!g.members.length) { raw.prepare('UPDATE mp_groups SET closed_at = ? WHERE id = ?').run(now(), groupId); live.delete(groupId); return; }
     if (g.hostId === uid) setHost(g, g.members.find(online) ?? g.members[0]);
     postMessage(g, null, 'system', `${nameOf(uid)} ${removedBy ? 'was removed from' : 'left'} the group.`);
+    // A removed student saw the invite code in the lobby: change it, so they can't simply rejoin.
+    if (removedBy) { rotateCode(g); postMessage(g, null, 'system', `The invite code changed to ${g.code}.`); }
     pushGroup(g);
+  }
+  function rotateCode(g: Live) {
+    let code = makeCode();
+    while (raw.prepare('SELECT 1 FROM mp_groups WHERE code = ? AND closed_at IS NULL').get(code)) code = makeCode();
+    g.code = code; g.inviteExpiresAt = now() + config.inviteHours * 3600_000;
+    raw.prepare('UPDATE mp_groups SET code = ?, invite_expires_at = ? WHERE id = ?').run(code, g.inviteExpiresAt, g.id);
   }
   function setHost(g: Live, uid: string) {
     g.hostId = uid;
@@ -660,6 +673,12 @@ export function createMultiplayer(deps: MpDeps) {
     for (const uid of carAudience(c)) sendUser(uid, { t: 'car.end', rentalId: c.rentalId, reason, occupants: c.seats.filter(Boolean) });
   }
   setInterval(() => { for (const c of [...cars.values()]) if (c.endsAt <= now()) endCar(c, 'The rental time is up — everyone is back on foot at a safe spot.'); }, 2000).unref();
+  // Cars live in memory. If the server restarted (an update, say) while a rental was running, the car is gone:
+  // close the rental so the student can rent again, and give the coins back once if time was left.
+  for (const r of raw.prepare('SELECT id, user_id, ends_at, price, car_type FROM mp_rentals WHERE ended_at IS NULL').all() as { id: string; user_id: string; ends_at: number; price: number; car_type: string }[]) {
+    raw.prepare('UPDATE mp_rentals SET ended_at = ? WHERE id = ? AND ended_at IS NULL').run(now(), r.id);
+    if (r.ends_at > now() && r.price > 0) ledger(r.user_id, r.price, 'shop.refund', `refund:${r.id}`, { rentalId: r.id, carId: r.car_type, reason: 'The game was updated while your car was out.' });
+  }
 
   function buy(uid: string, itemId: string, requestId: string): Res {
     if (!config.features.arena) return { status: 403, body: { error: 'The blaster shop is closed right now.' } };
@@ -790,7 +809,8 @@ export function createMultiplayer(deps: MpDeps) {
         return {};
       }
       case 'arena.leave': {
-        if (!a) return {};
+        // Always answer, even if the round already ended (or a dropped connection already took them out).
+        if (!a || !a.players.has(uid)) { sendUser(uid, { t: 'arena.closed', reason: 'You left the arena.' }); return {}; }
         a.players.delete(uid);
         sendUser(uid, { t: 'arena.closed', reason: 'You left the arena.' });
         if (a.players.size === 0) endArena(g); else { toArena(a, { t: 'arena', arena: arenaView(a) }); pushGroup(g); }
@@ -870,7 +890,8 @@ export function createMultiplayer(deps: MpDeps) {
     set.add(conn);
     const gid = activeGroupOf(user.id);
     const g = gid ? getLive(gid) : null;
-    ws.send({ t: 'welcome', you: user.id, features: publicFeatures(), coins: balanceOf(user.id) });
+    const gw = activeGroupOf(user.id) ? live.get(activeGroupOf(user.id)!) : null;
+    ws.send({ t: 'welcome', you: user.id, features: publicFeatures(), coins: balanceOf(user.id), inArena: !!gw?.arena?.players.has(user.id) });
     if (g) {
       if (g.hostAwayTimer && g.hostId === user.id) { clearTimeout(g.hostAwayTimer); g.hostAwayTimer = null; }
       attachConns(user.id, g);
@@ -950,10 +971,7 @@ export function createMultiplayer(deps: MpDeps) {
         case 'leave': leaveGroup(uid, gg.id, null); return reply({});
         case 'newcode': {
           if (gg.hostId !== uid) return reply({ error: 'Only the host can make a new invite.' });
-          let code = makeCode();
-          while (raw.prepare('SELECT 1 FROM mp_groups WHERE code = ? AND closed_at IS NULL').get(code)) code = makeCode();
-          gg.code = code; gg.inviteExpiresAt = now() + config.inviteHours * 3600_000;
-          raw.prepare('UPDATE mp_groups SET code = ?, invite_expires_at = ? WHERE id = ?').run(code, gg.inviteExpiresAt, gg.id);
+          rotateCode(gg);
           pushGroup(gg);
           return reply({});
         }

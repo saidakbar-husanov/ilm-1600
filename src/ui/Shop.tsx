@@ -9,7 +9,7 @@ type ShopData = Awaited<ReturnType<MpClient['shop']>> & { rates?: Record<string,
 type Ledger = Awaited<ReturnType<MpClient['ledger']>>;
 type Pending = { kind: 'buy'; id: string; name: string; price: number; detail: string; requestId: string } | { kind: 'rent'; id: string; name: string; price: number; detail: string; requestId: string };
 
-const KIND_LABEL: Record<string, string> = { 'reward.mission': 'Mission reward', 'reward.coop': 'Team mission reward', 'shop.buy': 'Bought', 'shop.rent': 'Car rental', correction: 'Correction by staff' };
+const KIND_LABEL: Record<string, string> = { 'reward.mission': 'Mission reward', 'reward.coop': 'Team mission reward', 'shop.buy': 'Bought', 'shop.rent': 'Car rental', 'shop.refund': 'Refund — car returned by a game update', correction: 'Correction by staff' };
 const EFFECT_LABEL: Record<string, string> = { plain: 'Classic splash', trail: 'Comet trail', sparkle: 'Aurora sparkle' };
 
 export function ShopSheet({ mp, city, onClose, onEnterArena }: { mp: MpClient; city: string; onClose: () => void; onEnterArena: () => void }) {
@@ -27,7 +27,7 @@ export function ShopSheet({ mp, city, onClose, onEnterArena }: { mp: MpClient; c
     try {
       // The same request id is reused if this is clicked twice: the server charges once.
       if (pending.kind === 'buy') { const r = await mp.buy(pending.id, pending.requestId); toast(r.repeated ? 'Already bought — you were not charged again.' : `You bought the ${pending.name}.`); }
-      else { const r = await mp.rent(pending.id, pending.requestId, city); toast(r.car ? `Your ${pending.name} is parked next to you. Walk up and press E (or tap) to drive.` : 'Rental confirmed.'); onClose(); }
+      else { const r = await mp.rent(pending.id, pending.requestId, city); toast(r.car ? `Your ${pending.name} is ready, and you’re in the driver’s seat. Friends can ride along from the Friends menu.` : 'Rental confirmed.'); onClose(); }
       setPending(null);
       load();
     } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
@@ -131,7 +131,7 @@ export function CarPanel({ mp, rentalId, touch, onExit }: { mp: MpClient; rental
     <div className={`car-panel ${touch ? 'touch' : ''}`} role="region" aria-label="Car">
       <p><strong>{car.name}</strong> · <span className="fine">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left · {Math.round((now - start.current) / 1000)} s driving</span></p>
       <ul className="plain seats">{car.seats.map((s2, i) => <li key={i} className={s2 ? '' : 'empty'}>{i === 0 ? 'Driver' : `Seat ${i + 1}`}: {s2 ? (s2.id === me ? 'You' : s2.name) : 'free'}</li>)}</ul>
-      {driver && <p className="fine">{touch ? 'Joystick: up to drive, sideways to steer.' : 'W/S to drive, A/D to steer, Shift for faster.'} Slow down near crossings — officers are watching.</p>}
+      {driver && <p className="fine car-hint">{touch ? 'Joystick: up to drive, sideways to steer.' : 'W/S to drive, A/D to steer, Shift for faster.'} Slow down near crossings — officers are watching.</p>}
       <div className="row">
         <button className="btn sm" onClick={async () => { await act({ t: 'car.exit' }); onExit(); }}>Get out</button>
         {!driver && owner && !car.seats[0] && <button className="btn sm" onClick={() => act({ t: 'car.drive' })}>Drive</button>}

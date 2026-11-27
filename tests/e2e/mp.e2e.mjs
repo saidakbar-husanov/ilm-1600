@@ -449,6 +449,7 @@ try {
   rmSync(dir, { recursive: true, force: true });
   const failed = results.filter((r) => !r.ok).length;
   check('no page errors', errors.length === 0, errors.slice(0, 4).join(' | '));
+  check('the server logged no errors', !/Error|Exception|at \S+\.(ts|mjs):\d+/.test(serverLog.replace(/ExperimentalWarning[^\n]*/g, '')), (serverLog.match(/.*(Error|Exception).*/) ?? [''])[0].slice(0, 200));
   console.log(`\n${results.length - failed - (errors.length ? 1 : 0)}/${results.length} checks passed`);
   if (failed && serverLog) console.log(serverLog.split('\n').filter((l) => /Error|error/.test(l)).slice(0, 10).join('\n'));
   process.exit(failed || errors.length ? 1 : 0);

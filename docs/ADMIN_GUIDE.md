@@ -135,11 +135,11 @@ Release team missions and chat first; switch on cars, police and the arena once 
 
 **Groups and chat.** Largest group (default 4), invite-code lifetime (24 h), messages a student may send per minute (12), how long the host waits before continuing without a missing teammate (60 s), and how long messages are kept (30 days, Owner only). Older messages are deleted automatically.
 
-**Chat reports.** When a student reports a message, it appears here with the eight messages before it, four after, and the group's members. Staff do not see chats that nobody reported. Actions: **Dismiss**, **Hide the message** (it disappears for the whole group at once) or **Remove sender from group** (their live chat and history access end immediately). Add a note; every action is in the audit history.
+**Chat reports.** When a student reports a message, it appears here with the eight messages before it, four after, and the group's members. Staff do not see chats that nobody reported. Actions: **Dismiss**, **Hide the message** (it disappears for the whole group at once) or **Remove sender from group** (their live chat and history access end immediately, and the group gets a new invite code so they can't rejoin with the old one). Add a note; every action is in the audit history.
 
 **Ilm Coins.** Coins are separate from XP, levels and credit and are only spent in the shop. Set how many a student earns per newly credited easy, medium or hard answer, for finishing a mission (with a minimum number of scored questions), the teamwork bonus, and recovering a missed skill. Each mission run pays once. Corrections in assisted (team-corrected) answers count as practice and earn nothing extra.
 
-**Shop, cars and arena.** Edit blaster names, prices and colours (every blaster plays the same — price only changes the look), the cars (seats, price, colour, availability) and rental length, and the arena's round length, respawn time and size.
+**Shop, cars and arena.** Edit blaster names, prices and colours (every blaster plays the same — price only changes the look), the cars (seats, price, colour, availability) and rental length, and the arena's round length, respawn time and size. If car rentals are switched off, or the server restarts (for example during an update) while cars are out, those rentals end and the coins are paid back once.
 
 **Coin corrections.** Find a student, see their balance and full history, and add or remove coins with a required reason. Corrections are audited. The economy summary counts real students only (no staff or test accounts).
 

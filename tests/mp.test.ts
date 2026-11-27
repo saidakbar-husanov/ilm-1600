@@ -76,6 +76,7 @@ test('groups are private: only members read or post, and a removed member loses 
   await ana.req({ t: 'chat', text: 'after removal' });
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(ben.inbox.some((m) => m.t === 'chat' && m.msg?.text === 'after removal'), false);
+  assert.equal((await ben.go('/api/mp/join', { code: g.json.code })).status, 404, 'a removed student cannot rejoin with the old code');
   const audit = await owner.go('/api/admin/audit?q=mp.member');
   assert.equal(audit.status, 200);
   assert.ok(JSON.stringify(audit.json).includes('mp.member.removed'), 'removal is audited');
@@ -140,4 +141,37 @@ test('team missions: clients cannot forge co-op runs, and solve-together answers
   const done = await cem.go('/api/journey/action', { action: { type: 'completeMission', runId: runC.id } });
   assert.equal(done.json.result.ok, false, 'cannot complete ahead of the team');
   assert.equal(done.json.state.runs[runC.id].completedAt, undefined);
+});
+
+test('a car rental cut short by a server restart is closed and refunded once', async () => {
+  const file = join(dir, 'restart.db');
+  const boot = async () => { const a = createApp({ dbFile: file, staticDir: dir, setupCode: 'mp-restart-1234', quiet: true } as never); await new Promise<void>((r) => a.server.listen(0, r)); return { app: a, url: `http://127.0.0.1:${(a.server.address() as { port: number }).port}` }; };
+  const jar: Record<string, string> = {};
+  const go = async (url: string, who: string, path: string, body?: unknown) => {
+    const r = await fetch(url + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-ilm': '1', cookie: jar[who] ?? '' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const sc = r.headers.get('set-cookie'); if (sc) jar[who] = sc.split(';')[0];
+    return { status: r.status, json: (await r.json().catch(() => ({}))) as J };
+  };
+  let s1 = await boot();
+  await go(s1.url, 'o', '/api/auth/signup', { username: 'owner_rs', password: 'Owner-pass-2026', displayName: 'Owner' });
+  await go(s1.url, 'o', '/api/admin/setup', { code: 'mp-restart-1234', username: 'owner_rs', password: 'Owner-pass-2026' });
+  const cfg = (await go(s1.url, 'o', '/api/admin/mp')).json.config;
+  await go(s1.url, 'o', '/api/admin/mp/config', { config: { ...cfg, features: { ...cfg.features, rentals: true } } });
+  await go(s1.url, 'd', '/api/auth/signup', { username: 'driver_rs', password: 'Team-play-2026', displayName: 'Driver' });
+  const id = (await go(s1.url, 'd', '/api/auth/me')).json.user.id;
+  await go(s1.url, 'o', '/api/admin/mp/coins', { userId: id, delta: 20, reason: 'test' });
+  assert.equal((await go(s1.url, 'd', '/api/mp/shop/rent', { carId: 'compact', requestId: 'req-rs-0001', city: 'tashkent' })).status, 200);
+  assert.equal((await go(s1.url, 'd', '/api/mp/ledger')).json.coins, 5);
+  s1.app.server.close();
+  for (let i = 0; i < 2; i++) {
+    const s2 = await boot();
+    const led = (await go(s2.url, 'd', '/api/mp/ledger')).json;
+    assert.equal(led.coins, 20, 'the unused rental is paid back');
+    assert.equal(led.entries.filter((e: J) => e.kind === 'shop.refund').length, 1, 'only once, however often the server restarts');
+    s2.app.server.close();
+    s1 = s2;
+  }
+  const s3 = await boot();
+  assert.equal((await go(s3.url, 'd', '/api/mp/shop/rent', { carId: 'compact', requestId: 'req-rs-0002', city: 'tashkent' })).status, 200, 'the student can rent again');
+  s3.app.server.close();
 });

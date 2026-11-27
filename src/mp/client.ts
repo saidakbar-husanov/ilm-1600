@@ -61,6 +61,8 @@ export class MpClient {
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   getVersion = () => this.version;
   private emit() { this.version++; for (const l of this.listeners) l(); }
+  /** Leaves the arena on this device straight away, even if the server can't be reached. */
+  leaveArenaHere() { if (!this.arenaJoined) return; this.arenaJoined = false; this.arena = null; this.emit(); }
 
   connect() {
     this.closed = false;
@@ -84,8 +86,13 @@ export class MpClient {
 
   private onMessage(m: Record<string, unknown>) {
     switch (m.t) {
-      case 'welcome': this.you = String(m.you); this.features = m.features as Features; this.coins = Number(m.coins) || 0; break;
+      case 'welcome':
+        this.you = String(m.you); this.features = m.features as Features; this.coins = Number(m.coins) || 0;
+        // A dropped connection takes a player out of the arena on the server; follow it after reconnecting.
+        if (!m.inArena && this.arenaJoined) { this.arenaJoined = false; this.arena = null; this.notice = 'You were disconnected, so you left the arena.'; }
+        break;
       case 'features': this.features = m.features as Features; break;
+      case 'coins': this.coins = Number(m.coins) || 0; break;
       case 'group': {
         const g = m.group as MpGroup | null;
         if (g && this.group?.id !== g.id) { this.messages = []; this.unread = 0; }

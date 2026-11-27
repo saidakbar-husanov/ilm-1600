@@ -22,7 +22,7 @@ const FEATURES: [keyof Config['features'], string, string][] = [
   ['police', 'Traffic police', 'Friendly officers at crossings warn about unsafe driving and reset a car after repeated warnings.'],
   ['arena', 'Blaster tag arena', 'Opt-in arena and the blaster shop. Never affects SAT progress.'],
 ];
-const KIND: Record<string, string> = { 'reward.mission': 'Mission rewards', 'reward.coop': 'Team mission rewards', 'shop.buy': 'Blasters bought', 'shop.rent': 'Car rentals', correction: 'Staff corrections' };
+const KIND: Record<string, string> = { 'reward.mission': 'Mission rewards', 'reward.coop': 'Team mission rewards', 'shop.buy': 'Blasters bought', 'shop.rent': 'Car rentals', 'shop.refund': 'Refunds', correction: 'Staff corrections' };
 
 export function MultiplayerPage({ me }: { me: Me }) {
   const { data, error, reload } = useLoad<Data>('/admin/mp');
