@@ -5,7 +5,8 @@ import type { CityId } from '../engine/types';
 import { CITY_LOADERS } from '../gfx/cities';
 import type { Quality } from '../gfx/kit';
 import { Renderer } from '../gfx/renderer';
-import { World, type Interactable, type WorldNpc } from '../gfx/world';
+import { World, type Interactable, type PoliceEvent, type WorldNpc } from '../gfx/world';
+import { buildArena } from '../gfx/cities/arena';
 import type { DeviceMode } from './device';
 
 export interface WorldHandle {
@@ -15,7 +16,11 @@ export interface WorldHandle {
   position(): { x: number; z: number; heading: number };
   /** Puts the student next to a point (meeting a groupmate). */
   teleportXY(x: number, z: number): void;
+  /** Leaves a car (at a safe spot near a landmark when the car is gone). */
+  leaveCar(safe?: boolean): void;
+  world(): World | null;
 }
+export interface CarInfo { id: string; color: string; label: string; pose: { x: number; z: number; h: number; s?: number } | null; mine: 'driver' | 'passenger' | null; canEnter: boolean }
 
 interface Props {
   city: CityId;
@@ -42,6 +47,15 @@ interface Props {
   remotes?: () => RemoteAvatar[];
   /** The student's own position, every frame (the multiplayer client throttles what it sends). */
   onMove?: (x: number, z: number, heading: number, speed: number) => void;
+  /** Rented cars in the group (read every frame) and the pose of the car this student drives. */
+  cars?: () => CarInfo[];
+  onCarPose?: (id: string, x: number, z: number, h: number, s: number) => void;
+  police?: boolean;
+  onPolice?: (e: PoliceEvent) => void;
+  /** The blaster arena instead of the city. */
+  arena?: boolean;
+  /** Extra per-frame work (arena projectiles). */
+  onFrame?: (w: World, dt: number, now: number) => void;
 }
 export interface RemoteAvatar { id: string; name: string; look: MentorLook; key: string; pos: { x: number; z: number; h: number; s: number } | null; hidden?: boolean }
 
@@ -62,7 +76,9 @@ export function WorldView(p: Props) {
   const city = CITY_BY_ID.get(p.city)!;
   const touch = p.device !== 'laptop';
   // A rebuild gets a fresh <canvas>: the old renderer releases its WebGL context on dispose.
-  const buildKey = `${p.city}|${p.quality}|${p.completed}|${p.device}|${JSON.stringify(p.playerLook)}`;
+  const buildKey = `${p.arena ? 'arena' : p.city}|${p.quality}|${p.completed}|${p.device}|${!!p.police}|${JSON.stringify(p.playerLook)}`;
+  const [carTags, setCarTags] = useState<{ id: string; label: string }[]>([]);
+  const carRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -78,21 +94,29 @@ export function WorldView(p: Props) {
     const lost = () => { if (!disposed) live.current.onFail(); };
     canvas.addEventListener('webglcontextlost', lost);
     let raf = 0;
-    CITY_LOADERS[p.city]().then((build) => {
+    (p.arena ? Promise.resolve(buildArena) : CITY_LOADERS[p.city]()).then((build) => {
       if (disposed) return;
       const scene = build({ r, quality: p.quality, completed: p.completed, headline: p.headline });
-      const counts = p.device === 'laptop' ? { crowd: 24, cars: 14 } : p.device === 'tablet' ? { crowd: 12, cars: 8 } : { crowd: 6, cars: 4 };
-      const w = new World(r, scene, { quality: p.quality, ...counts, reduced: p.reduced, playerLook: p.playerLook, npcs: p.npcs, spawn: p.spawn, spawnLandmark: p.spawnLandmark });
+      const counts = p.arena ? { crowd: 0, cars: 0 } : p.device === 'laptop' ? { crowd: 24, cars: 14 } : p.device === 'tablet' ? { crowd: 12, cars: 8 } : { crowd: 6, cars: 4 };
+      const w = new World(r, scene, { quality: p.quality, ...counts, reduced: p.reduced, playerLook: p.playerLook, npcs: p.arena ? [] : p.npcs, spawn: p.arena ? undefined : p.spawn, spawnLandmark: p.arena ? 'arena-exit' : p.spawnLandmark, police: !p.arena && !!p.police });
+      w.onPolice = (e) => live.current.onPolice?.(e);
       worldRef.current = w;
       live.current.onReady({
         distanceTo: (id) => w.distanceTo(id),
         teleport: (id) => w.teleportToLandmark(id),
         position: () => ({ x: Math.round(w.player.x * 10) / 10, z: Math.round(w.player.z * 10) / 10, heading: Math.round(w.player.heading * 100) / 100 }),
         teleportXY: (x, z) => w.teleportTo(x + 1.8, z + 1.2, Math.atan2(-1.8, -1.2)),
+        leaveCar: (safe) => {
+          if (!safe) { w.leaveCar(); return; }
+          const m = w.markers.slice().sort((a, b) => Math.hypot(a.pos[0] - w.player.x, a.pos[2] - w.player.z) - Math.hypot(b.pos[0] - w.player.x, b.pos[2] - w.player.z))[0];
+          w.leaveCar(m ? { x: m.pos[0] + 1.7, z: m.pos[2] + 1.7 } : undefined);
+        },
+        world: () => w,
         nearestLandmark: () => w.markers.slice().sort((a, b) => Math.hypot(a.pos[0] - w.player.x, a.pos[2] - w.player.z) - Math.hypot(b.pos[0] - w.player.x, b.pos[2] - w.player.z))[0]?.id ?? city.hub,
       });
       setLoading(false);
-      let last = performance.now(), lastPosT = 0, lastNear = '', lastSave = { x: w.player.x, z: w.player.z, t: 0 }, arrivedAt = '', mateSig = '';
+      setNear(null); live.current.onNear(null);
+      let last = performance.now(), lastPosT = 0, lastNear = '', lastSave = { x: w.player.x, z: w.player.z, t: 0 }, arrivedAt = '', mateSig = '', carSig = '';
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
         const L = live.current;
@@ -106,6 +130,29 @@ export function WorldView(p: Props) {
         r.resize();
         r.render(scene.statics, scene.root, scene.env, w.mats(r.width / r.height), now / 1000);
         L.onMove?.(w.player.x, w.player.z, w.player.heading, w.player.speed);
+        // Rented cars: draw them, seat this student, and report the pose of the car they drive.
+        const carList = L.cars?.() ?? [];
+        const carIds = new Set(carList.map((c) => c.id));
+        for (const id of [...w.carObjs.keys()]) if (!carIds.has(id)) w.removeCar(id);
+        for (const c of carList) {
+          w.syncCar(c.id, c.color, c.pose);
+          if (c.mine === 'driver' && w.drive?.id !== c.id) w.startDriving(c.id);
+          else if (c.mine === 'passenger' && w.ride !== c.id) { w.drive = null; w.ride = c.id; }
+          else if (!c.mine && (w.drive?.id === c.id || w.ride === c.id)) w.leaveCar();
+        }
+        if (w.drive) { const cp = w.carPose(w.drive.id); if (cp) L.onCarPose?.(w.drive.id, cp.x, cp.z, cp.h, cp.s); }
+        const csig = carList.map((c) => `${c.id}:${c.label}`).join('|');
+        if (csig !== carSig) { carSig = csig; setCarTags(carList.map((c) => ({ id: c.id, label: c.label }))); }
+        for (const c of carList) {
+          const el = carRefs.current[c.id];
+          const cp = w.carPose(c.id);
+          if (!el || !cp) continue;
+          const sp = r.toScreen([cp.x, 2.6, cp.z]);
+          const d = Math.hypot(cp.x - w.player.x, cp.z - w.player.z);
+          el.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y)}px) translate(-50%, -100%) scale(${Math.max(0.6, Math.min(1.1, 16 / Math.max(6, d))).toFixed(2)})`;
+          el.style.opacity = sp.visible && d < 140 ? '1' : '0';
+        }
+        L.onFrame?.(w, dt, now);
         // Groupmates: add, move and dress them; name tags scale with distance.
         const list = L.remotes?.() ?? [];
         const ids = new Set(list.map((x) => x.id));
@@ -213,10 +260,11 @@ export function WorldView(p: Props) {
   const objName = p.objective ? city.landmarks.find((l) => l.id === p.objective)?.name : null;
   return (
     <div ref={rootRef} className={`world-view dev-${p.device}`}>
-      <canvas key={buildKey} ref={canvasRef} className="city-canvas" aria-label={`${city.name}. Move with W A S D or the joystick, drag to look around.`} />
+      <canvas key={buildKey} ref={canvasRef} className="city-canvas" aria-label={p.arena ? 'Blaster arena. Move with W A S D or the joystick.' : `${city.name}. Move with W A S D or the joystick, drag to look around.`} />
       <div className={`labels ${p.paused ? 'hidden' : ''}`} aria-hidden="true">
-        {city.landmarks.map((l) => <div key={l.id} ref={(el: HTMLDivElement | null) => { labelRefs.current[l.id] = el; }} className={`world-tag ${l.id === p.objective ? 'obj' : ''}`} style={{ opacity: 0 }}>{l.name}</div>)}
+        {!p.arena && city.landmarks.map((l) => <div key={l.id} ref={(el: HTMLDivElement | null) => { labelRefs.current[l.id] = el; }} className={`world-tag ${l.id === p.objective ? 'obj' : ''}`} style={{ opacity: 0 }}>{l.name}</div>)}
         {mates.map((m) => <div key={m.id} ref={(el: HTMLDivElement | null) => { plateRefs.current[m.id] = el; }} className="nameplate" data-mate={m.id} style={{ opacity: 0 }}>{m.name}</div>)}
+        {carTags.map((c) => <div key={c.id} ref={(el: HTMLDivElement | null) => { carRefs.current[c.id] = el; }} className="nameplate car-tag" data-car={c.id} style={{ opacity: 0 }}>{c.label}</div>)}
       </div>
       {!p.paused && (
         <>
@@ -224,7 +272,7 @@ export function WorldView(p: Props) {
           {objName && objDist !== null && objDist > 6 && <div className="objective" role="status"><span className="obj-dot" /> {objName} · {Math.round(objDist)} m</div>}
           {near && !p.overlay && (
             <button className="interact" onClick={() => p.onInteract(near)}>
-              <kbd>{touch ? 'Tap' : 'E'}</kbd> {near.kind === 'npc' ? `Talk to ${near.name}` : `${city.landmarks.find((l) => l.id === near.landmark)?.name ?? ''} — missions`}
+              <kbd>{touch ? 'Tap' : 'E'}</kbd> {near.kind === 'car' ? (p.cars?.().find((c) => c.id === near.id)?.canEnter ? 'Get in the car' : 'This car is full') : near.kind === 'npc' ? `Talk to ${near.name}` : p.arena ? 'Leave the arena' : `${city.landmarks.find((l) => l.id === near.landmark)?.name ?? ''} — missions`}
             </button>
           )}
           {p.overlay ? null : touch ? <TouchControls world={worldRef} /> : <p className="key-hint">W A S D move · Shift run · Space jump · E interact · drag to look · scroll to zoom</p>}

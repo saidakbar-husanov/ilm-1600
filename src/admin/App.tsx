@@ -11,7 +11,7 @@ import { extraRoutes, EXTRA_NAV } from './pages/extra';
 type NavItem = { path: string; label: string; perm?: Perm };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'Overview', items: [{ path: '/overview', label: 'Overview' }] },
-  { group: 'Players', items: [{ path: '/players', label: 'Players', perm: 'players.view' }] },
+  { group: 'Players', items: [{ path: '/players', label: 'Players', perm: 'players.view' }, ...(EXTRA_NAV.Players ?? [])] },
   { group: 'Content', items: [{ path: '/questions', label: 'Questions' }, { path: '/import', label: 'Import questions', perm: 'content.import' }, { path: '/batches', label: 'Import batches' }, ...(EXTRA_NAV.Content ?? [])] },
   { group: 'World', items: [...(EXTRA_NAV.WorldFirst ?? []), { path: '/missions', label: 'Missions' }, ...(EXTRA_NAV.World ?? []), { path: '/trials', label: 'Final trials' }] },
   { group: 'Releases', items: [{ path: '/releases', label: 'Releases' }] },

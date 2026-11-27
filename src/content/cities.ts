@@ -40,7 +40,7 @@ export const CITIES: CityDef[] = [
     unlock: { id: 'astana-beacon', title: 'Survey beacon lit', body: 'Your measurements are now part of the tower. A survey beam shines from the golden sphere.' },
     landmarks: [
       { id: 'bayterek', name: 'Bayterek Tower', blurb: 'Measure it. Then check what the guide says.', missions: ['as-sig'] },
-      { id: 'khan-shatyr', name: 'Khan Shatyr', blurb: 'A giant tent of light — and math quests.', missions: ['as-quest-math', 'as-mixed'] },
+      { id: 'khan-shatyr', name: 'Khan Shatyr', blurb: 'A giant tent of light — and math quests.', missions: ['as-quest-math', 'as-mixed', 'as-route'] },
       { id: 'ak-orda', name: 'Riverside library', blurb: 'Quiet reading-and-writing quests.', missions: ['as-quest-rw', 'as-vocab'] },
       { id: 'pyramid', name: 'Palace of Peace', blurb: 'Evidence duels under the glass apex.', missions: ['as-duel', 'as-review'] },
       { id: 'nur-alem', name: 'Glass sphere', blurb: 'The Astana boss mission.', missions: ['as-boss', 'as-timed'] },
@@ -157,6 +157,22 @@ const SCRIPTED: MissionDef[] = [
       V(['substantiate', 'undermine', 'hypotenuse']),
       R,
       U(city('astana')),
+    ],
+  },
+  {
+    id: 'as-route', city: 'astana', kind: 'mentor-challenge', title: 'Two Routes to the Tent', landmark: 'khan-shatyr',
+    blurb: 'River road or ring road? Turn distance and speed into minutes, then decide when the "fast" road really wins.',
+    section: 'math', skills: ['Rates and units', 'Linear inequalities', 'Percent change'], difficulty: 'medium', minutes: 8,
+    steps: [
+      D('route-intro', [
+        ['spark', 'The ring road has a 60 km/h limit and the river road only 40. Ring road, obviously!'],
+        ['challenger', 'A higher speed is not a shorter time. The ring road is also longer. Turn both routes into minutes.'],
+        ['sage', 'If your group has a rental car, drive both routes after this and compare your real times. Drive at the limit — the officers at the crossings will remind you.'],
+      ], 'khan-shatyr'),
+      Q('as-m-05', 'khan-shatyr'),
+      Q('as-m-06', 'khan-shatyr'),
+      Q('as-m-07', 'khan-shatyr'),
+      R,
     ],
   },
   {

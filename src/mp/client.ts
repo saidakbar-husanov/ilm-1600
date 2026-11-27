@@ -105,6 +105,7 @@ export class MpClient {
         if (!this.chatOpen && msg.uid !== this.you) this.unread++;
         break;
       }
+      case 'chat.hidden': this.messages = this.messages.filter((x) => x.id !== Number(m.id)); break;
       case 'removed': case 'left':
         this.group = null; this.messages = []; this.positions.clear(); this.unread = 0;
         this.notice = m.t === 'removed' ? 'You were removed from the group. Its chat is no longer available to you.' : null;

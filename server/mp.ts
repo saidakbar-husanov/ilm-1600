@@ -760,7 +760,7 @@ export function createMultiplayer(deps: MpDeps) {
   }
 
   // ---------------------------------------------------------------- arena
-  const SPAWNS: [number, number][] = [[-30, -30], [30, 30], [-30, 30], [30, -30], [0, -40], [0, 40], [-40, 0], [40, 0]];
+  const SPAWNS: [number, number][] = [[-12, -12], [12, 12], [-12, 12], [12, -12], [0, -18], [0, 18], [-18, 0], [18, 0]];
   const arenaView = (a: ArenaLive) => ({ id: a.id, state: a.state, startsAt: a.startsAt, endsAt: a.endsAt, players: [...a.players.entries()].map(([id, p]) => ({ id, name: nameOf(id), alive: p.alive, tags: p.tags, tagged: p.tagged, blaster: p.blaster, color: p.color })) });
   const toArena = (a: ArenaLive, msg: unknown, except?: string) => { for (const uid of a.players.keys()) if (uid !== except) sendUser(uid, msg); };
   function endArena(g: Live, reason = 'The match ended.') {
@@ -822,14 +822,14 @@ export function createMultiplayer(deps: MpDeps) {
         const ox = p.x, oz = p.z, h = Number(m.h);
         if (!Number.isFinite(h)) return {};
         const dx = Math.sin(h), dz = Math.cos(h);
-        let hit: string | null = null, best = 32;
+        let hit: string | null = null, best = 40;
         for (const [id, q] of a.players) {
           if (id === uid || !q.alive) continue;
           const rx = q.x - ox, rz = q.z - oz, along = rx * dx + rz * dz;
           if (along < 0 || along > best) continue;
           if (Math.abs(rx * dz - rz * dx) <= 0.9) { hit = id; best = along; }
         }
-        toArena(a, { t: 'arena.shot', from: uid, x: ox, z: oz, h, color: p.color, effect: config.shop.find((i) => i.id === p.blaster)?.effect ?? 'plain', hit, dist: hit ? best : 32 });
+        toArena(a, { t: 'arena.shot', from: uid, x: ox, z: oz, h, color: p.color, effect: config.shop.find((i) => i.id === p.blaster)?.effect ?? 'plain', hit, dist: hit ? best : 40 });
         if (hit) {
           const q = a.players.get(hit)!;
           q.alive = false; q.respawnAt = now() + config.arena.respawnSeconds * 1000; q.tagged++; p.tags++;
@@ -1054,7 +1054,11 @@ export function createMultiplayer(deps: MpDeps) {
     handleReport(id: number, action: string, note: string, actor: Actor): Res {
       const r = raw.prepare('SELECT * FROM mp_reports WHERE id = ?').get(id) as { id: number; group_id: string; message_id: number; reported_id: string | null } | undefined;
       if (!r) return { status: 404, body: { error: 'No such report.' } };
-      if (action === 'hide-message') raw.prepare('UPDATE mp_messages SET hidden = 1 WHERE id = ?').run(r.message_id);
+      if (action === 'hide-message') {
+        raw.prepare('UPDATE mp_messages SET hidden = 1 WHERE id = ?').run(r.message_id);
+        const g = live.get(r.group_id);
+        if (g) toGroup(g, { t: 'chat.hidden', id: r.message_id });
+      }
       if (action === 'remove-member' && r.reported_id) leaveGroup(r.reported_id, r.group_id, actor.id);
       raw.prepare('UPDATE mp_reports SET status = ?, handled_by = ?, handled_at = ?, note = ? WHERE id = ?').run(action === 'dismiss' ? 'dismissed' : 'actioned', actor.name, now(), note, id);
       adminAudit(actor, `mp.report.${action}`, { type: 'mp-report', id: String(id) }, { groupId: r.group_id, messageId: r.message_id, reported: r.reported_id }, note);

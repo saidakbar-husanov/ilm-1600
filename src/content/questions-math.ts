@@ -304,6 +304,42 @@ export const MATH_PRACTICE: Question[] = [
     },
   }),
   m({
+    id: 'as-m-05', domain: 'psda', skill: 'rates-units', difficulty: 'easy', type: 'spr', city: 'astana',
+    stem: 'The river road from Bayterek to Khan Shatyr is 12 kilometers long. A car keeps an average speed of 40 kilometers per hour on it. How many minutes does the trip take?',
+    answer: { kind: 'numeric', accepted: ['18'] },
+    explanation: {
+      en: 'Time = distance ÷ speed = 12 ÷ 40 = 0.3 hour. Convert to minutes: 0.3 × 60 = 18 minutes.',
+      uz: 'Vaqt = masofa ÷ tezlik = 12 ÷ 40 = 0,3 soat = 0,3 × 60 = 18 daqiqa.',
+      ru: 'Время = расстояние ÷ скорость = 12 ÷ 40 = 0,3 часа = 0,3 × 60 = 18 минут.',
+    },
+  }),
+  m({
+    id: 'as-m-06', domain: 'algebra', skill: 'linear-inequalities', difficulty: 'medium', type: 'mc', city: 'astana',
+    stem: 'The ring road route to Khan Shatyr is 15 kilometers long. The river road route takes 18 minutes. If a car averages s kilometers per hour on the ring road, which inequality gives the values of s for which the ring road route is faster than the river road route?',
+    choices: ABCD('s > 40', 's > 50', 's < 50', 's > 60'),
+    answer: { kind: 'choice', correct: 'B' },
+    explanation: {
+      en: '18 minutes is 0.3 hour. The ring road takes 15 ÷ s hours, so it is faster when 15 ÷ s < 0.3. Multiply both sides by s (a positive speed): 15 < 0.3s, so s > 50.',
+      uz: '18 daqiqa = 0,3 soat. Halqa yoʻl 15 ÷ s soat oladi: 15 ÷ s < 0,3 ⇒ 15 < 0,3s ⇒ s > 50.',
+      ru: '18 минут = 0,3 часа. По кольцевой 15 ÷ s часа: 15 ÷ s < 0,3 ⇒ 15 < 0,3s ⇒ s > 50.',
+      whyWrong: {
+        A: 's > 40 compares speeds instead of times. At 45 km/h the 15-kilometer ring road takes 20 minutes, which is slower than the river road.',
+        C: 's < 50 reverses the inequality: lower speeds make the ring road slower, not faster.',
+        D: 's > 60 is the speed limit, not the break-even speed; at 55 km/h the ring road is already faster.',
+      },
+    },
+  }),
+  m({
+    id: 'as-m-07', domain: 'psda', skill: 'percentages', difficulty: 'medium', type: 'spr', city: 'astana',
+    stem: 'At 60 kilometers per hour, the 15-kilometer ring road route takes 15 minutes. During rush hour, the average speed on the ring road is 25 percent lower. How many more minutes does the route take during rush hour?',
+    answer: { kind: 'numeric', accepted: ['5'] },
+    explanation: {
+      en: 'A 25 percent drop from 60 km/h leaves 0.75 × 60 = 45 km/h. The trip then takes 15 ÷ 45 = 1/3 hour = 20 minutes, which is 20 − 15 = 5 minutes more. (The time does not rise by 25 percent: it rises by a third.)',
+      uz: '60 km/soatdan 25 foiz kam: 0,75 × 60 = 45 km/soat. 15 ÷ 45 = 1/3 soat = 20 daqiqa, ya’ni 5 daqiqa koʻproq.',
+      ru: 'На 25 процентов ниже 60 км/ч — это 0,75 × 60 = 45 км/ч. 15 ÷ 45 = 1/3 часа = 20 минут, то есть на 5 минут дольше.',
+    },
+  }),
+  m({
     id: 'as-m-02', domain: 'geometry-trig', skill: 'trig-ratios', difficulty: 'easy', type: 'mc', city: 'astana', vocab: ['opposite-side', 'adjacent-side', 'hypotenuse'],
     stem: 'A right triangle is formed by the tower (height h), the level ground from the observer to the base (distance d), and the line of sight to the top (length s). Which expression equals tan θ, where θ is the angle of elevation at the observer?',
     figure: { kind: 'right-triangle', opposite: 'h', adjacent: 'd', hypotenuse: 's', angle: 'θ' },

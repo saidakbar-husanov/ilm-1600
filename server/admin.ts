@@ -14,6 +14,7 @@ import { hashPassword, publicUser, setPassword, temporaryPassword, validateSignu
 import type { Actor, Content } from './content';
 import { createAdminMore } from './admin-more';
 import type { Rules } from './rules';
+import type { Multiplayer, MpConfig } from './mp';
 import type { GameRules } from '../src/engine/config';
 import type { Db, Role, UserRow } from './db';
 import TEMPLATE from '../templates/question-import-template.json';
@@ -47,6 +48,8 @@ export interface AdminDeps {
   mediaDir: string;
   setupCode: () => string | null;
   clearSetupCode: () => void;
+  /** Multiplayer staff controls (created after the admin API). */
+  mp?: () => Multiplayer | null;
 }
 
 export function createAdmin(deps: AdminDeps) {
@@ -810,6 +813,51 @@ export function createAdmin(deps: AdminDeps) {
       const rows = raw.prepare(`SELECT * FROM audit WHERE (lower(action) LIKE ? OR lower(coalesce(target_id,'')) LIKE ? OR lower(coalesce(actor_name,'')) LIKE ? OR lower(coalesce(reason,'')) LIKE ?) ${action ? 'AND action LIKE ?' : ''} ORDER BY id DESC LIMIT 300`)
         .all(...[qtext, qtext, qtext, qtext, ...(action ? [`${action}%`] : [])]) as Json[];
       return ok({ items: rows.map((r) => ({ ...r, details: JSON.parse(String(r.details || '{}')) })) });
+    }
+
+    // ---------------------------------------------------------------- multiplayer
+    const mpx = deps.mp?.();
+    if (area === 'mp' && mpx) {
+      const M = mpx.admin;
+      const deny = need('players.view'); if (deny) return deny;
+      if (method === 'GET' && !id) return ok({ config: M.config(), groups: M.groups(), reports: M.reports('open'), economy: M.economy(), canFeatures: role === 'owner' });
+      if (method === 'POST' && id === 'config') {
+        const deny2 = need('players.manage'); if (deny2) return deny2;
+        const next = b.config as MpConfig;
+        const cur = M.config();
+        if (!next || typeof next !== 'object' || !next.features || !next.coins || !Array.isArray(next.shop) || !Array.isArray(next.cars)) return bad(400, 'Send the whole settings object.');
+        // Feature switches and chat retention are the Owner's.
+        if (role !== 'owner' && (JSON.stringify(next.features) !== JSON.stringify(cur.features) || next.chatRetentionDays !== cur.chatRetentionDays)) return bad(403, 'Only the Owner can switch features on or off or change chat retention.');
+        const num = (v: unknown, lo: number, hi: number) => Number.isFinite(Number(v)) && Number(v) >= lo && Number(v) <= hi;
+        const problems: string[] = [];
+        if (!num(next.groupSize, 2, 6)) problems.push('Group size must be 2–6.');
+        if (!num(next.inviteHours, 1, 24 * 14)) problems.push('Invite expiry must be 1 hour to 14 days.');
+        if (!num(next.chatRetentionDays, 1, 365)) problems.push('Chat retention must be 1–365 days.');
+        if (!num(next.chatPerMinute, 2, 60)) problems.push('Chat rate limit must be 2–60 messages a minute.');
+        if (!num(next.hostTimeoutSec, 15, 600)) problems.push('Waiting time before the host can continue must be 15–600 seconds.');
+        if (!num(next.rentalMinutes, 2, 60)) problems.push('Rental time must be 2–60 minutes.');
+        for (const k of ['easy', 'medium', 'hard', 'missionBonus', 'coopBonus', 'comeback'] as const) if (!num(next.coins[k], 0, 500)) problems.push(`Coin reward “${k}” must be 0–500.`);
+        for (const it of [...next.shop, ...next.cars]) if (!it.id || !it.name || !num(it.price, 0, 10_000)) problems.push(`Check the name and price of “${it.name || it.id}”.`);
+        for (const c of next.cars) if (!num(c.seats, 1, 6)) problems.push(`${c.name}: seats must be 1–6.`);
+        if (!num(next.arena?.roundSeconds, 30, 900) || !num(next.arena?.respawnSeconds, 1, 20)) problems.push('Arena round must be 30–900 s and respawn 1–20 s.');
+        if (problems.length) return bad(400, problems[0], { problems });
+        M.saveConfig({ ...next, groupSize: Number(next.groupSize), inviteHours: Number(next.inviteHours), chatRetentionDays: Number(next.chatRetentionDays), chatPerMinute: Number(next.chatPerMinute), hostTimeoutSec: Number(next.hostTimeoutSec), rentalMinutes: Number(next.rentalMinutes) }, actor);
+        return ok({ ok: true, config: M.config() });
+      }
+      if (id === 'reports' && method === 'GET') return ok({ items: M.reports(url.searchParams.get('status') ?? 'open') });
+      if (id === 'reports' && method === 'POST' && sub) {
+        const deny2 = need('players.manage'); if (deny2) return deny2;
+        const action = String(b.action ?? '');
+        if (!['dismiss', 'hide-message', 'remove-member'].includes(action)) return bad(400, 'Choose an action.');
+        const r = M.handleReport(Number(sub), action, str(b.note, 500), actor);
+        return { status: r.status, body: r.body };
+      }
+      if (id === 'coins' && method === 'GET') { const uid = url.searchParams.get('userId') ?? ''; return ok(M.coins(uid)); }
+      if (id === 'coins' && method === 'POST') {
+        const deny2 = need('players.manage'); if (deny2) return deny2;
+        const r = M.correct(str(b.userId, 80), Number(b.delta), str(b.reason, 300), actor);
+        return { status: r.status, body: r.body };
+      }
     }
 
     const extra = await more.handle(method, path, url, b, actor, (p) => can(role, p as Perm));

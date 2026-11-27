@@ -24,6 +24,9 @@ import { lookFromAppearance, presetAppearance, type Appearance } from '../conten
 import { MpClient } from '../mp/client';
 import { ChatDock, FriendsSheet, useMp } from './Friends';
 import { CharacterCreator } from './Creator';
+import { CarPanel, ShopSheet } from './Shop';
+import { ArenaHud, arenaFrame } from './Arena';
+import type { CarInfo } from './WorldView';
 import { CITIES } from '../content/cities';
 
 /** Set at build time: 'server' (accounts, scoring on the server) or 'demo' (saves on this device). */
@@ -111,6 +114,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const [objective, setObjective] = useState<string | null>(null);
   const [, tick] = useState(0);
   const world = useRef<WorldHandle | null>(null);
+  const lastCarPose = useRef(0);
   const resumeOnArrive = useRef<string | null>(null);
   const startOnArrive = useRef<{ missionId: string; options?: RouteStop['options'] } | null>(null);
   useEffect(() => { document.documentElement.style.setProperty('--text-scale', String(state.settings.textScale)); }, [state.settings.textScale]);
@@ -129,6 +133,8 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
     mp.onState = () => { void store.refresh(); };
     mp.onToast = (text) => toast(text);
     mp.connect();
+    // Read by automated tests and accessibility tools: the student's own live client.
+    (globalThis as { __ilmMp?: MpClient }).__ilmMp = mp;
     mp.profile().then((p) => setProfile(p)).catch(() => undefined);
     return () => mp.close();
   }, [mp, store]);
@@ -150,14 +156,43 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
 
   const sessionId = mp?.group?.session?.id;
   useEffect(() => { if (sessionId && sheet === 'friends' && mp?.group?.session?.participants.includes(mp.you)) setSheet(null); }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inArena = !!mp?.arenaJoined;
+  const seatOf = (uid: string) => mp?.allCars().find((c) => c.seats.some((x) => x?.id === uid));
   const remotes = (): RemoteAvatar[] => {
     if (!mp?.group) return [];
+    if (inArena) return (mp.arena?.players ?? []).filter((p) => p.id !== mp.you).map((p) => {
+      const m = mp.group!.members.find((x) => x.id === p.id);
+      const a = m?.appearance ?? presetAppearance('sanjar');
+      const pos = mp.positions.get(`arena:${p.id}`);
+      return { id: p.id, name: p.name, look: lookFromAppearance(a), key: JSON.stringify(a), pos: pos ?? null, hidden: !p.alive };
+    });
     return mp.group.members.filter((m) => m.id !== mp.you && m.online).map((m) => {
       const p = mp.positions.get(m.id);
       const a = m.appearance ?? presetAppearance('sanjar');
-      return { id: m.id, name: m.name, look: lookFromAppearance(a), key: JSON.stringify(a), pos: p && p.city === city ? p : null };
+      return { id: m.id, name: m.name, look: lookFromAppearance(a), key: JSON.stringify(a), pos: p && p.city === city ? p : null, hidden: !!seatOf(m.id) };
     });
   };
+  const myCar = mp ? seatOf(mp.you) : undefined;
+  const carInfos = (): CarInfo[] => (mp && !inArena ? mp.allCars().filter((c) => c.city === city).map((c) => {
+    const pose = mp.carPoses.get(c.rentalId) ?? { x: c.x, z: c.z, h: c.h, s: 0 };
+    const mine = c.seats[0]?.id === mp.you ? 'driver' : c.seats.some((x, i) => i > 0 && x?.id === mp.you) ? 'passenger' : null;
+    const names = c.seats.filter((x): x is { id: string; name: string } => !!x).map((x) => (x.id === mp.you ? 'You' : x.name));
+    const free = c.seats.some((x, i) => !x && (i > 0 || c.ownerId === mp.you));
+    return { id: c.rentalId, color: c.color, label: names.length ? `🚗 ${names.join(' · ')}` : `🚗 ${c.ownerName}’s car`, pose, mine, canEnter: free };
+  }) : []);
+  const [arenaFx] = useState(() => (mp ? arenaFrame(mp, (by) => toast(`Tagged by ${mp.memberName(by)}! Back in a moment.`), (who) => toast(`You tagged ${mp.memberName(who)}!`)) : undefined));
+  const fire = () => { const w = world.current?.world(); if (mp && w) mp.send({ t: 'arena.fire', h: w.player.heading }); };
+  useEffect(() => {
+    if (!inArena) return;
+    const key = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'f' && !(e.target as HTMLElement)?.closest?.('input, textarea')) fire(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [inArena]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!mp) return;
+    mp.onCarEnd = (e) => { if (e.occupants.includes(mp.you)) { world.current?.leaveCar(true); toast(e.reason); } };
+  }, [mp]);
+  const leaveArena = async () => { if (!mp) return; await mp.request({ t: 'arena.leave' }); };
   const openTeamRun = () => {
     const sid = mp?.group?.session?.id;
     const run = Object.values(state.runs).find((r) => r.coop?.session === sid);
@@ -218,6 +253,13 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   };
   const onInteract = (i: Interactable) => {
     if (runOpen || trialId || sheet) return;
+    if (i.kind === 'car' && mp) {
+      const c = mp.allCars().find((x) => x.rentalId === i.id);
+      if (!c) return;
+      void mp.request({ t: c.ownerId === mp.you && !c.seats[0] ? 'car.drive' : 'car.enter', rentalId: c.rentalId }).then((r) => { if (!r.ok) toast(r.error); });
+      return;
+    }
+    if (inArena && i.landmark === 'arena-exit') { void leaveArena(); return; }
     const mate = STUDENT_BY_ID.get(i.id as 'madina');
     const mentor = (['sage', 'spark', 'challenger'] as const).find((r) => r === i.id);
     setNpcIntro(i.kind === 'npc' ? { name: i.name ?? '', line: mate ? mate.greeting : mentor ? activePack().mentors[mentor].intro : '' } : null);
@@ -267,7 +309,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const overlayOpen = !!(runnerRun || trialId || sheet || selected || needCharacter || intro);
 
   return (
-    <div className={`game ${runnerRun || trialId ? 'running' : ''} ${lite ? 'lite' : 'world'} device-${device}`} data-device={device}>
+    <div className={`game ${runnerRun || trialId ? 'running' : ''} ${lite ? 'lite' : 'world'} ${myCar && !inArena ? 'in-car' : ''} device-${device}`} data-device={device}>
       {sandboxBanner}
       {lite ? (
         <LiteCity cityId={city} state={state} selected={selected} onSelect={(lm) => setSelected(lm)} />
@@ -284,10 +326,18 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onPosition={(lm, pos) => { if (!runnerRun) store.dispatch({ type: 'setLocation', city, landmark: lm, pos }); }}
           onFail={() => setGlFailed(true)}
           remotes={mp ? remotes : undefined}
-          onMove={mp ? (x, z, h, sp) => mp.sendPos(city, x, z, h, sp) : undefined}
+          onMove={mp ? (x, z, h, sp) => mp.sendPos(inArena ? 'arena' : city, x, z, h, sp, inArena) : undefined}
+          arena={inArena}
+          police={!!mp?.features.police}
+          onPolice={(e) => toast(`👮 ${e.text}`)}
+          cars={mp ? carInfos : undefined}
+          onCarPose={mp ? (id, x, z, h, sp) => { const t = performance.now(); if (t - lastCarPose.current > 100) { lastCarPose.current = t; mp.send({ t: 'car.pose', rentalId: id, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, h: Math.round(h * 1000) / 1000, s: Math.round(sp * 10) / 10, city }); } } : undefined}
+          onFrame={inArena ? arenaFx : undefined}
         />
       )}
-      {!(runnerRun && phone) && !needCharacter && (
+      {inArena && mp && <ArenaHud mp={mp} touch={device !== 'laptop'} onFire={fire} onLeave={leaveArena} />}
+      {myCar && mp && !inArena && <CarPanel mp={mp} rentalId={myCar.rentalId} touch={device !== 'laptop'} onExit={() => world.current?.leaveCar()} />}
+      {!(runnerRun && phone) && !needCharacter && !inArena && (
         <Hud state={state} cityId={city} nextLabel={nextLabel} nextSub={nextSub} onNext={onNext} onSheet={setSheet} saveNote={saveNote}
           extraNav={mp ? [{ key: 'friends', icon: 'friends', label: 'Friends', badge: chatOpen ? 0 : mp.unread }, ...(mp.features.rentals || mp.features.arena ? [{ key: 'shop', icon: 'coin', label: 'Shop' }] : [])] : []} />
       )}
@@ -314,6 +364,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onSave={async (a, np) => { setSavingChar(true); try { await mp.saveProfile(a, np); setProfile({ ...profile, appearance: a, nameplate: np }); toast('Character saved.'); setSheet('friends'); } catch (e) { toast((e as Error).message); } finally { setSavingChar(false); } }} />
       )}
       {mp && sheet !== 'friends' && sheet !== 'creator' && !needCharacter && <ChatDock mp={mp} lang={lang} touch={device !== 'laptop'} open={chatOpen} onOpen={setChatOpen} />}
+      {sheet === 'shop' && mp && <ShopSheet mp={mp} city={city} onClose={() => setSheet(null)} onEnterArena={async () => { const r = await mp.request({ t: 'arena.join' }); if (r.ok) setSheet(null); else toast(r.error); }} />}
       {sheet === 'map' && <MapSheet state={state} current={city} onTravel={travelCity} onClose={() => setSheet(null)} onLandmark={(lm) => { setSheet(null); if (worldMode) taxiTo(lm); else setSelected(lm); }} />}
       {sheet === 'today' && <TodaySheet state={state} ctx={ctx} store={store} onStart={start} onClose={() => setSheet(null)} />}
       {sheet === 'missions' && <MissionsSheet state={state} ctx={ctx} cityId={city} onStart={start} onClose={() => setSheet(null)} />}

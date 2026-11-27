@@ -90,14 +90,18 @@ export function createApp(opts: ServerOptions = {}) {
     serial,
     setupCode: () => setupCode,
     clearSetupCode: () => { setupCode = null; },
+    mp: () => mpRef,
   });
   // Groups, chat, co-op missions, coins, cars and the arena (live connections at /api/mp/ws).
+  // eslint-disable-next-line prefer-const
+  let mpRef: ReturnType<typeof createMultiplayer> | null = null;
   const mp = createMultiplayer({
     db, content, serial,
     loadState: (id, t) => loadState(id, t),
     saveState: (id, s, t) => db.putState(id, JSON.stringify(s), t),
     userForRequest: (req) => userForToken(db, tokenOf(req), Date.now()) ?? null,
   });
+  mpRef = mp;
   /** Server-side journey events: reliable, and never written for previews or test accounts. */
   function logActionEvents(userId: string, isTest: boolean, action: Action, s: PlayerState, result: { ok: boolean; kind?: string }, before: { unlocks: number; completed: number }, t: number) {
     if (isTest || !result.ok) return;

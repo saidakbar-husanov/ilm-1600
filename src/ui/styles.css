@@ -637,3 +637,34 @@ figcaption { font-weight: 600; font-size: 0.88em; margin-bottom: 4px; }
 }
 .team-list li, .team-reveal li { flex-wrap: nowrap; align-items: flex-start; }
 .team-list li > span, .team-reveal li > span { min-width: 0; }
+
+/* shop, cars, arena */
+.shop-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.coins { display: inline-flex; align-items: center; gap: 6px; font-size: 1.1em; background: color-mix(in srgb, #f2a516 16%, var(--paper)); border-radius: 999px; padding: 6px 14px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.shop-item { border: 1.5px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.shop-item.owned { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+.car-swatch, .blaster-swatch { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff; }
+.ledger { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.ledger th, .ledger td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ledger .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ledger .ok { color: var(--ok); font-weight: 700; }
+.confirm-dlg { padding: 16px; }
+.car-panel { position: absolute; z-index: 9; left: 50%; transform: translateX(-50%); bottom: 150px; background: var(--paper); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 14px; width: min(440px, calc(100% - 24px)); }
+.car-panel p { margin: 0 0 4px; }
+.car-panel .seats { display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.88em; }
+.car-panel .seats .empty { color: var(--muted); }
+.car-panel.touch { bottom: auto; top: 76px; }
+.car-tag { background: rgba(242, 165, 22, 0.92); color: #13213a; text-shadow: none; }
+.arena-board { position: absolute; z-index: 9; right: 12px; top: 12px; width: min(300px, 70vw); background: var(--paper); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 14px; }
+.arena-board li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.arena-board li b { margin-left: auto; font-size: 1.1em; }
+.arena-board li.me { font-weight: 700; }
+.arena-board .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.fire-btn { position: absolute; z-index: 9; right: 20px; bottom: 30px; min-height: 64px; min-width: 64px; border-radius: 999px; border: 0; background: #ff6b3d; color: #fff; font-weight: 800; padding: 0 22px; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 6px 18px rgba(255, 107, 61, 0.45); }
+.fire-btn:disabled { background: #b9b2ad; box-shadow: none; }
+.fire-btn.touch { right: 18px; bottom: 120px; width: 76px; height: 76px; padding: 0; justify-content: center; }
+/* In a car the journey button steps aside for the car controls. */
+.game.in-car .hud .btn.hero { display: none; }
+/* Narrow phones: the score card shares the top row with the city name, so let its cells shrink. */
+@media (max-width: 380px) { .device-phone .hud-levels { min-width: 0; } .device-phone .hud-levels .lv { min-width: 0; flex: 1 1 0; padding: 3px 4px; } .device-phone .hud-levels .lv small { font-size: 0.6em; letter-spacing: -0.01em; } }

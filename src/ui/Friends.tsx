@@ -237,6 +237,20 @@ function Lobby({ mp, lang, unlockedCities, onClose, onCreator, onOpenMission, on
             </ul>
             <button className="link" onClick={onCreator}>Change my character or name tag</button>
           </section>
+          {g.cars.length > 0 && (
+            <section>
+              <h3>Cars</h3>
+              <ul className="plain">{g.cars.map((c) => {
+                const inside = c.seats.some((s2) => s2?.id === mp.you);
+                const free = c.seats.slice(1).filter((s2) => !s2).length;
+                return <li key={c.rentalId} className="row"><span className="grow">{c.ownerName}’s {c.name} · {c.seats.filter(Boolean).length}/{c.seats.length} seats</span>
+                  {!inside && free > 0 && <button className="btn sm" onClick={async () => { const r = await mp.request({ t: 'car.enter', rentalId: c.rentalId }); if (r.ok) { toast(`You’re riding with ${c.ownerName}.`); onClose(); } else toast(r.error); }}>Ride along</button>}
+                  {inside && <span className="fine">You’re in this car</span>}
+                </li>;
+              })}</ul>
+              <p className="fine">Ride along to travel with the group without driving — free for passengers.</p>
+            </section>
+          )}
           {g.session ? (
             <section className="callout">
               <strong>Team mission: {g.session.title}</strong>

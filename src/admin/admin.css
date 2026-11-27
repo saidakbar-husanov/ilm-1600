@@ -223,3 +223,13 @@ table.import tr.o-invalid td { background: color-mix(in srgb, var(--coral) 6%, t
 .anchor input { width: 5.5rem; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem; background: light-dark(#fff, #0f1522); color: var(--ink); }
 blockquote { margin: 0.4rem 0; padding: 0.5rem 0.8rem; border-left: 3px solid var(--saffron); background: var(--paper-2); border-radius: 0 8px 8px 0; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.feature-list li { margin: 0 0 8px; }
+.feature-list .chk { display: flex; align-items: center; gap: 8px; }
+.chat-report { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; }
+.chat-report .ctx li { padding: 2px 0; }
+.chat-report .ctx li.hl { background: color-mix(in srgb, var(--coral, #d9472b) 14%, transparent); border-radius: 6px; padding: 2px 6px; }
+.sticky-save { position: sticky; bottom: 8px; background: var(--paper); padding: 8px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.08); z-index: 2; }
+.mp-table { table-layout: fixed; width: 100%; }
+.mp-table th:first-child { width: 40%; }
+.mp-table input:not([type=checkbox]):not([type=color]) { width: 100%; min-width: 0; box-sizing: border-box; }
+.mp-table input[type=color] { width: 48px; height: 32px; padding: 2px; border-radius: 8px; cursor: pointer; background: none; }

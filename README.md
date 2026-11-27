@@ -100,6 +100,7 @@ Run one instance only: the database is a single file on one disk.
 * game rules
 * vocabulary
 * player support
+* multiplayer: feature switches, chat reports, coins, the shop, cars and the arena
 
 Templates: `templates/question-import-template.json` and `templates/vocab-import-template.json`.
 
@@ -128,6 +129,16 @@ The layout is chosen automatically:
 * **Laptop:** mouse and keyboard.
 
 Students can override it in *Settings → Screen layout*. Phones use lighter graphics; with no WebGL, or in *Light map mode*, every mission is still playable from a 2D city list.
+
+## Playing together
+
+* **Character.** The first time a student opens **Friends**, they make a character: a preset, face, skin tone, hairstyle and colour, outfit and up to four accessories, previewed in 3D. The name tag shows their display name or username — never an email or account ID — the same way in the lobby, chat, the city and results.
+* **Private groups.** The host creates a group and shares a six-letter code or an invite link (`/?join=CODE`). 2–4 students by default. The lobby shows each member's avatar, whether they are online, ready and eligible, and the chat. The host picks the mission and the team style, can remove someone, and hands over to another member automatically after a disconnect.
+* **Chat.** In the lobby, the city, missions and results: a side panel on laptops, a drawer with an unread badge on phones and tablets. Opening it keeps the student's draft answer, camera and step. Quick messages are translated (UZ / RU / EN). Students can mute or report a message.
+* **Team missions.** *Solve together*: everyone locks in an answer privately; answers are revealed only when everyone has answered (or the host continues after a timeout); the team discusses and agrees. *Split roles*: in **Metro Fare Showdown**, the fare modeller and the news fact checker work on different steps and meet at the newsroom; roles rotate next time. Credit is always individual (see the admin guide).
+* **Ilm Coins and the shop.** Earned from new correct answers, finishing missions, teamwork and recovering missed skills, with a breakdown on the results screen. Spent on car rentals and arena blasters. The shop has a full history.
+* **Cars** (when switched on). Price, seats and duration are shown before paying. The renter drives (W A S D / joystick); friends ride free and travel with the group; the driver can hand the wheel to a passenger. When the rental ends or the car is returned, everyone steps out at a safe spot. Officers at crossings warn about unsafe driving. In Astana, **Two Routes to the Tent** turns distance and speed into minutes so students can compare the river road and the ring road, then try both.
+* **Blaster tag** (when switched on). Opt-in, in a separate arena: equal blasters, visible shots, short rounds, respawns and a scoreboard. Leave at any time; it never touches progress.
 
 ## Progression, exactly as specified
 
@@ -163,6 +174,8 @@ Rewards can't be gamed:
 | Open world (movement, collisions, traffic, crowds, minimap) | `src/gfx/world.ts` |
 | Renderer and city scenes | `src/gfx/renderer.ts`, `src/gfx/kit.ts`, `src/gfx/cities/` |
 | Screens (sign-in, character choice, world, missions, sheets, trials) | `src/ui/` |
+| Multiplayer server (groups, chat, team sessions, coins, cars, arena) | `server/mp.ts`, `server/ws.ts` |
+| Multiplayer screens and live client | `src/mp/client.ts`, `src/ui/Friends.tsx`, `src/ui/Coop.tsx`, `src/ui/Creator.tsx`, `src/ui/Shop.tsx`, `src/ui/Arena.tsx` |
 
 The 3D engine is a compact WebGL2 renderer written for this project. It has shadows, fog, sky, procedural textures, wall ambient occlusion and batching. All buildings, people and textures are generated in code, so the game downloads no model files and a city loads in one small chunk. The landmarks were modelled from reference photographs of the real places (see `public/photos/CREDITS.md`); those photos load only when a player opens a landmark's photo.
 
@@ -192,13 +205,17 @@ The game is already an installable web app: it has a manifest and an icon, so "A
 
 ## Tested
 
-* `npm test`: 20 tests (engine, content, server and accounts). They cover:
+* `npm test`: 28 tests (engine, content, server, accounts and multiplayer). They cover:
   * the progression maths and XP rules
   * duplicate-submission safety and trial gates
   * sign-up validation, cookie flags, sign-in rate limits, write-header checks and settings allow-lists
   * account isolation and server-side scoring
-* `npm run test:e2e`: 104 Playwright checks in Chromium with software WebGL.
+  * group privacy and removal, hidden answers before the reveal, forged team runs, and coin-ledger idempotency
+* `npm run test:e2e`: 209 Playwright checks in Chromium with software WebGL.
   * **Accounts:** the real server on laptop 1366×860, tablet 1180×820 (touch) and phone 390×844 (touch). Sign up (and weak-password rejection), choose a character and outfit, walk with keys or joystick, taxi via the map, interact with E or tap, start a mission, check the server saved it, sign out and back in.
   * **Tashkent:** the full first-mission loop on laptop and phone, including walking or taxiing to the Herald mid-mission, refresh-and-resume, and double-click safety.
   * **Journey:** all city transitions, the 3D explainers, trial gates, a Math-only 800 and remediation after a failed trial.
   * **Gameplay:** grammar, debates, vocabulary and spaced review in light map mode.
+  * **Photos:** landmark photos, credits and the photo viewer on laptop and phone.
+  * **Admin:** first-Owner setup, roles, import, review, publish and rollback, rules and player support.
+  * **Multiplayer:** two signed-in students (and a third outsider, and a phone) on the real server — group, chat, join by code, avatars and name tags; the metro mission with split roles and a solve-together question, chatting without losing drafts, one team outcome and separate credit; disconnect and resume; a car rental with a passenger where only the renter pays; blaster tag with an unaffected outsider; chat reports, hiding and removal; the admin Multiplayer page; and the join → chat → solve → resume flow on a phone.

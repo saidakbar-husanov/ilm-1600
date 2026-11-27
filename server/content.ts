@@ -91,9 +91,13 @@ export function createContent(db: DatabaseSync) {
     get: (k: string) => (db.prepare('SELECT value FROM meta WHERE key = ?').get(k) as { value: string } | undefined)?.value,
     set: (k: string, v: string) => db.prepare('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v),
   };
+  // Re-entrant: an inner tx() joins the outer transaction (coins spent inside a rental, say).
+  let txDepth = 0;
   const tx = <T>(fn: () => T): T => {
+    if (txDepth > 0) { txDepth++; try { return fn(); } finally { txDepth--; } }
     db.exec('BEGIN IMMEDIATE');
-    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+    txDepth = 1;
+    try { const r = fn(); txDepth = 0; db.exec('COMMIT'); return r; } catch (e) { txDepth = 0; db.exec('ROLLBACK'); throw e; }
   };
 
   function audit(actor: Actor | null, action: string, target: { type?: string; id?: string } = {}, details: Record<string, unknown> = {}, reason?: string) {

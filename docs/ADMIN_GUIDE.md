@@ -116,3 +116,32 @@ Every action above is recorded in **Settings → Audit history**, which is searc
 - Drop-off is shown per step, with asset-loading errors.
 - "No data yet" means tracking started after that period. It is not the same as zero.
 - Admin previews and test accounts are never counted.
+
+## 10. Multiplayer
+
+**Players → Multiplayer** controls everything students do together. Staff with player access can view it; changing settings needs player-management rights.
+
+**Features (Owner only).** Five switches, each enforced by the server — a switched-off feature disappears from the game and its requests are refused:
+
+| Switch | Starts | What it does |
+|---|---|---|
+| Team missions | on | Groups play a mission together: *Solve together* (everyone answers privately, then the answers are revealed, discussed and agreed) or *Split roles* (each student does a different part; in the Tashkent metro mission, one is the fare modeller and one the fact checker). |
+| Group chat | on | Text chat and quick messages inside private groups only. |
+| Car rentals | off | Students spend coins to rent a car; friends ride free. |
+| Traffic police | off | Officers at crossings warn about speeding or crashing and reset the car after three warnings in 90 seconds. Warnings never touch progress. |
+| Blaster tag arena | off | An opt-in arena and the blaster shop. Nothing in it affects SAT progress. |
+
+Release team missions and chat first; switch on cars, police and the arena once you have tried them.
+
+**Groups and chat.** Largest group (default 4), invite-code lifetime (24 h), messages a student may send per minute (12), how long the host waits before continuing without a missing teammate (60 s), and how long messages are kept (30 days, Owner only). Older messages are deleted automatically.
+
+**Chat reports.** When a student reports a message, it appears here with the eight messages before it, four after, and the group's members. Staff do not see chats that nobody reported. Actions: **Dismiss**, **Hide the message** (it disappears for the whole group at once) or **Remove sender from group** (their live chat and history access end immediately). Add a note; every action is in the audit history.
+
+**Ilm Coins.** Coins are separate from XP, levels and credit and are only spent in the shop. Set how many a student earns per newly credited easy, medium or hard answer, for finishing a mission (with a minimum number of scored questions), the teamwork bonus, and recovering a missed skill. Each mission run pays once. Corrections in assisted (team-corrected) answers count as practice and earn nothing extra.
+
+**Shop, cars and arena.** Edit blaster names, prices and colours (every blaster plays the same — price only changes the look), the cars (seats, price, colour, availability) and rental length, and the arena's round length, respawn time and size.
+
+**Coin corrections.** Find a student, see their balance and full history, and add or remove coins with a required reason. Corrections are audited. The economy summary counts real students only (no staff or test accounts).
+
+**Rules that do not change.** Core missions and travel are always free. Team-mission credit is individual: each student's own first answer decides their credit, the 60-day / 2,000-answer trial gates are unchanged, and final trials stay individual. Purchases and rewards are idempotent: a repeated request is never charged or paid twice.
+
