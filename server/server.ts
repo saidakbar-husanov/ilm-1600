@@ -13,6 +13,7 @@ import { toPublic, type PlayerState } from '../src/engine/types';
 import { createAdmin, makeSetupCode } from './admin';
 import { passwordProblem, publicUser, RateLimiter, setPassword, sha256, signIn, signUp, userForToken, SESSION_TTL } from './auth';
 import { createContent } from './content';
+import { createRules } from './rules';
 import { openDb, type Db } from './db';
 
 const ALLOWED = new Set(['setLanguage', 'setSettings', 'setTimeZone', 'setLocation', 'markOnboarding', 'startMission', 'saveStep', 'revealSolution', 'submitAnswer', 'reviewMistake', 'completeMission', 'abandonMission', 'vocabAnswer', 'startTrial', 'submitTrialAnswer', 'finishTrial']);
@@ -25,6 +26,8 @@ export function createApp(opts: ServerOptions = {}) {
   const db: Db = openDb(dbFile);
   // Questions, missions and releases live in the database; built-in content becomes release 1 on first start.
   const content = createContent(db.db);
+  // Game rules: the newest version whose effective date has passed (the specification's defaults otherwise).
+  const rules = createRules(db.db);
   // Uploaded question pictures live next to the database (on the persistent disk), not in the build.
   const mediaDir = resolve(opts.mediaDir ?? process.env.MEDIA_DIR ?? join(dbFile === ':memory:' ? join(process.cwd(), 'data') : dirname(dbFile), 'media'));
   let setupCode: string | null = db.countRole('owner') === 0 ? (opts.setupCode ?? process.env.ILM_SETUP_CODE ?? makeSetupCode()) : null;
@@ -80,7 +83,7 @@ export function createApp(opts: ServerOptions = {}) {
 
   const clip = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
   const admin = createAdmin({
-    db, content, mediaDir,
+    db, content, mediaDir, rules,
     loadState: (id) => loadState(id, Date.now()),
     saveState: (id, s) => db.putState(id, JSON.stringify(s), Date.now()),
     serial,
@@ -100,6 +103,7 @@ export function createApp(opts: ServerOptions = {}) {
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const now = Date.now();
+    rules.refresh();
     if (req.method === 'POST') {
       // Cross-site request guard: browsers cannot add this header without CORS, which we never allow.
       if (req.headers['x-ilm'] !== '1') return json(res, 403, { error: 'Missing request header' });
@@ -115,8 +119,9 @@ export function createApp(opts: ServerOptions = {}) {
       const want = Number(new URL(req.url ?? '', 'http://x').searchParams.get('release') ?? 0);
       let rel = content.live;
       if (want && want !== rel.id) { try { rel = content.buildRelease(want); } catch { return json(res, 404, { error: 'No such release' }); } }
-      res.writeHead(200, headers({ 'content-type': 'application/json', 'cache-control': want ? 'private, max-age=86400' : 'no-cache' }));
-      return res.end(rel.publicJson);
+      res.writeHead(200, headers({ 'content-type': 'application/json', 'cache-control': 'no-cache' }));
+      // The live rules ride along, so levels and gates on screen match the server's.
+      return res.end(`{"rules":${JSON.stringify(rules.current())},${rel.publicJson.slice(1)}`);
     }
     if (path.startsWith('/api/admin/')) {
       const u = userForToken(db, tokenOf(req), now);
@@ -183,6 +188,8 @@ export function createApp(opts: ServerOptions = {}) {
       if (!actionLimit.allow(user.id, now)) return json(res, 429, { error: 'Slow down a little.' });
       const { action } = (await body(req)) as { action?: Action };
       if (!action || typeof action !== 'object' || !ALLOWED.has(action.type)) return json(res, 400, { error: 'Unknown action' });
+      // Vocabulary progress only for words that are in the live release.
+      if (action.type === 'vocabAnswer' && !content.live.vocab.some((v) => v.id === action.itemId)) return json(res, 400, { error: 'That word is not in the game.' });
       const out = await serial(user.id, () => {
         const t = Date.now();
         const s = loadState(user.id, t);

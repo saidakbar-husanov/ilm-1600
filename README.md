@@ -83,7 +83,25 @@ Run one instance only: the database is a single file on one disk.
   * settings are checked against an allow-list
   * each student's actions run one at a time, so double-clicks and retries can't double-reward
   * pages carry a strict Content-Security-Policy
-* **Database tables** (`server/db.ts`): `users`, `sessions`, `progress` (one row per student).
+* **Database tables:**
+  * `server/db.ts`: `users` (now with role, status and test-account flags), `sessions`, `progress` (one row per student).
+  * `server/content.ts`: versioned content — `questions`, `question_versions`, `missions`, `mission_versions`, `vocab`, `vocab_versions`, `releases`, `import_batches`, `reports`, `events` and `audit`.
+  * `server/rules.ts`: `rules_versions`.
+  * `server/admin-more.ts`: `question_reviews`, `key_corrections`.
+
+  All migrations run automatically at start. They only add tables and columns, so existing saves keep working.
+
+## Admin panel
+
+`/admin` runs on the same server, with the same accounts and database. The **[admin guide](docs/ADMIN_GUIDE.md)** covers:
+* first-Owner setup (a one-time code in the server log, or `ILM_SETUP_CODE`)
+* roles
+* importing, reviewing, publishing and rolling back
+* game rules
+* vocabulary
+* player support
+
+Templates: `templates/question-import-template.json` and `templates/vocab-import-template.json`.
 
 ## Playing
 
@@ -137,6 +155,8 @@ Rewards can't be gamed:
 | Area | Where |
 |---|---|
 | Server, accounts, database | `server/server.ts`, `server/auth.ts`, `server/db.ts` |
+| Content releases, admin API, rules | `server/content.ts`, `server/admin.ts`, `server/admin-more.ts`, `server/rules.ts` |
+| Admin panel screens | `src/admin/` |
 | Progression, XP, streaks, active days, trials | `src/engine/` |
 | Questions, cities, missions, vocabulary | `src/content/` |
 | Students and mentors | `src/content/characters.ts`, `src/content/mentors.ts` |
@@ -148,7 +168,10 @@ The 3D engine is a compact WebGL2 renderer written for this project. It has shad
 
 ## Adding content
 
-* **Your question banks:** export to the format in [`IMPORT_FORMAT.md`](IMPORT_FORMAT.md) and run `npm run import -- export.json --figures <dir>`. Duplicates, broken figures, missing answers and incomplete explanations are reported. Trial items stay out of practice.
+* **Your question banks:** on a running server, use **Admin → Import questions**. It checks the file before writing anything, imports as drafts and goes live when you publish. Offline, export to the format in [`IMPORT_FORMAT.md`](IMPORT_FORMAT.md) and run `npm run import -- export.json --figures <dir>`. Either way:
+  * duplicates, broken figures, missing answers and incomplete explanations are reported;
+  * trial items stay out of practice;
+  * F&F bank exports are converted automatically.
 * **Character packs:** set `window.ILM1600_CHARACTER_PACK` (same shape as `ORIGINAL_PACK` in `src/content/mentors.ts`) to replace mentor names, portraits and lines as one unit.
 * **Calculator:** if the page loads Desmos (`window.Desmos`), it replaces the built-in calculator.
 

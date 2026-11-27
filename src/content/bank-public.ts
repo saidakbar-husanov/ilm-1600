@@ -8,7 +8,8 @@ import type { Question } from '../engine/types';
  * scored on the server. Explanations arrive only in the server's response to a
  * submission (or an explicit "show solution").
  */
-import { applyMissions, type ContentPayload } from './live';
+import { applyRules, type GameRules } from '../engine/config';
+import { applyMissions, applyVocab, type ContentPayload } from './live';
 
 const items: Question[] = [];
 const byId = new Map<string, Question>();
@@ -18,9 +19,11 @@ export async function loadPublicBank(apiBase: string) {
   if (items.length) return;
   const res = await fetch(`${apiBase}/journey/content`, { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`Could not load questions (HTTP ${res.status})`);
-  const c = (await res.json()) as ContentPayload;
+  const c = (await res.json()) as ContentPayload & { rules?: GameRules };
   setItems(c.questions as Question[]);
   applyMissions(c.missions, c.release);
+  if (c.vocab?.length) applyVocab(c.vocab);
+  if (c.rules) applyRules(c.rules);
 }
 
 /** A mission started on an older release keeps that release's version of its questions. */

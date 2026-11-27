@@ -1,0 +1,31 @@
+{
+  "format": "ilm1600-vocab@1",
+  "items": [
+    {
+      "id": "extrapolate",
+      "term": "extrapolate",
+      "sense": "to estimate beyond the known data by extending a trend",
+      "kind": "math",
+      "city": "dubai",
+      "topic": "statistics",
+      "uz": "maʼlum maʼlumotlardan tashqariga baholamoq",
+      "ru": "экстраполировать",
+      "example": "Using the trend line, the students extrapolated the 2030 population from data ending in 2020.",
+      "wrongUz": [
+        "oʻrtacha qiymatni topmoq",
+        "maʼlumotni yashirmoq",
+        "natijani yaxlitlamoq"
+      ],
+      "wrongRu": [
+        "находить среднее",
+        "скрывать данные",
+        "округлять результат"
+      ],
+      "wrongEn": [
+        "interpolate",
+        "round",
+        "average"
+      ]
+    }
+  ]
+}

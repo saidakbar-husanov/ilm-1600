@@ -79,7 +79,7 @@ export function ImportPage({ me }: { me: Me }) {
       actions={<><button className="btn" onClick={async () => download('question-import-template.json', await api('/admin/import/template'))}>Download example file</button><a className="btn ghost" href="#/batches">Import batches →</a></>}>
       <Panel title="1 · Choose the file">
         <div className="row">
-          <label className="btn file-btn">Choose JSON file…<input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > 25_000_000) { setErr('This file is larger than 25 MB. Split it into smaller files.'); return; } setFilename(f.name); setText(await f.text()); setPaste(false); setResult(null); setDone(null); setOverrides({}); setDefaults({}); setUpdate(new Set()); }} /></label>
+          <label className="btn file-btn">Choose JSON file…<input type="file" accept=".json,application/json" onChange={async (e) => { const input = e.target; const f = input.files?.[0]; if (!f) return; input.value = ''; if (f.size > 25_000_000) { setErr('This file is larger than 25 MB. Split it into smaller files.'); return; } const body = await f.text(); setFilename(f.name); setText(body); setPaste(false); setResult(null); setDone(null); setOverrides({}); setDefaults({}); setUpdate(new Set()); }} /></label>
           <button className="btn ghost" onClick={() => { setPaste(!paste); if (!paste) setFilename('pasted.json'); }}>{paste ? 'Hide paste box' : 'Paste JSON instead'}</button>
           {filename && <span className="mono">{filename} · {n(Math.round(text.length / 1024))} KB</span>}
         </div>

@@ -198,7 +198,7 @@ try {
       check('bridge explainer: the highest point is the vertex (40, 32)', sl.includes('32.00 m'), sl);
     }
     await page.screenshot({ path: `${shots}/explainer-${widget}.png` });
-    await page.locator('.runner-head .icon-btn').click();
+    await page.locator('.runner-head .icon-btn[aria-label^="Close mission"]').click();
     await page.locator('.dev-panel').evaluate((el) => { el.style.display = ''; });
   }
 

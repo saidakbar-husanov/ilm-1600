@@ -11,13 +11,14 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { buildBank } from '../src/content/bank';
 import { CITIES, MISSIONS } from '../src/content/cities';
+import { VOCAB, type VocabItem } from '../src/content/vocab';
 import type { GameContext, QuestionBank } from '../src/engine/game';
 import { validateImport } from '../src/engine/importer';
 import { poolMatch } from '../src/engine/missions';
 import { toPublic, type MissionDef, type PlayerState, type Question, type StepDef } from '../src/engine/types';
 
-export type Snapshot = { q: Record<string, number>; m: Record<string, number> };
-export interface LiveRelease { id: number; bank: QuestionBank & { all: Question[] }; missions: MissionDef[]; publicJson: string }
+export type Snapshot = { q: Record<string, number>; m: Record<string, number>; v?: Record<string, number> };
+export interface LiveRelease { id: number; bank: QuestionBank & { all: Question[] }; missions: MissionDef[]; vocab: VocabItem[]; publicJson: string }
 export interface Actor { id: string; name: string; role: string }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
@@ -53,6 +54,12 @@ export function ensureContentSchema(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS mission_versions (
       mission_id TEXT NOT NULL, version INTEGER NOT NULL, def TEXT NOT NULL, at INTEGER NOT NULL, by TEXT, PRIMARY KEY (mission_id, version)
     );
+    CREATE TABLE IF NOT EXISTS vocab (
+      id TEXT PRIMARY KEY, draft_version INTEGER NOT NULL, live_version INTEGER, archived INTEGER NOT NULL DEFAULT 0,
+      term TEXT NOT NULL, kind TEXT NOT NULL, city TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '{}',
+      rev INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, updated_by TEXT
+    );
+    CREATE TABLE IF NOT EXISTS vocab_versions (vocab_id TEXT NOT NULL, version INTEGER NOT NULL, item TEXT NOT NULL, at INTEGER NOT NULL, by TEXT, PRIMARY KEY (vocab_id, version));
     CREATE TABLE IF NOT EXISTS releases (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
       snapshot TEXT NOT NULL, changes TEXT NOT NULL DEFAULT '{}', based_on INTEGER
@@ -148,6 +155,43 @@ export function createContent(db: DatabaseSync) {
     return { version, rev: (row?.rev ?? 0) + 1, unchanged: false };
   }
 
+  // ---------------------------------------------------------------- vocabulary (one row per sense)
+  function vocabVersion(id: string, version: number): VocabItem | undefined {
+    const r = db.prepare('SELECT item FROM vocab_versions WHERE vocab_id = ? AND version = ?').get(id, version) as { item: string } | undefined;
+    return r ? (JSON.parse(r.item) as VocabItem) : undefined;
+  }
+  function vocabRow(id: string) { return db.prepare('SELECT * FROM vocab WHERE id = ?').get(id) as VocabRow | undefined; }
+  function saveVocab(v: VocabItem & { topic?: string }, opts: { actor: Actor | null; expectRev?: number; review?: Record<string, string> }) {
+    const row = vocabRow(v.id);
+    if (row && opts.expectRev !== undefined && row.rev !== opts.expectRev) throw Object.assign(new Error(`Someone else saved “${v.term}” after you opened it. Reload before saving.`), { status: 409 });
+    const item = JSON.stringify(v);
+    if (row && (db.prepare('SELECT item FROM vocab_versions WHERE vocab_id = ? AND version = ?').get(v.id, row.draft_version) as { item: string }).item === item) return { version: row.draft_version, rev: row.rev, unchanged: true };
+    const version = row ? row.draft_version + 1 : 1;
+    const t = now();
+    db.prepare('INSERT INTO vocab_versions(vocab_id, version, item, at, by) VALUES(?,?,?,?,?)').run(v.id, version, item, t, opts.actor?.name ?? null);
+    // Editing a translation sends it back to review in that language.
+    const prev = row ? vocabVersion(v.id, row.draft_version) : undefined;
+    const review = { ...(row ? JSON.parse(row.review) : {}), ...(opts.review ?? {}) } as Record<string, string>;
+    if (prev && prev.uz !== v.uz && !opts.review?.uz) review.uz = 'pending';
+    if (prev && prev.ru !== v.ru && !opts.review?.ru) review.ru = 'pending';
+    if (row) db.prepare('UPDATE vocab SET draft_version = ?, term = ?, kind = ?, city = ?, topic = ?, review = ?, rev = rev + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(version, v.term, v.kind, v.city, v.topic ?? '', JSON.stringify(review), t, opts.actor?.name ?? null, v.id);
+    else db.prepare('INSERT INTO vocab(id, draft_version, live_version, term, kind, city, topic, review, updated_at, updated_by) VALUES(?,?,NULL,?,?,?,?,?,?,?)').run(v.id, version, v.term, v.kind, v.city, v.topic ?? '', JSON.stringify(review), t, opts.actor?.name ?? null);
+    return { version, rev: (row?.rev ?? 0) + 1, unchanged: false };
+  }
+  function validateVocab(v: VocabItem, review: Record<string, string> = {}): Problem[] {
+    const out: Problem[] = [];
+    const err = (message: string) => out.push({ kind: 'vocab', id: v.id, level: 'error', message });
+    if (!v.term?.trim() || !v.sense?.trim()) err('Needs the English term and its specific meaning.');
+    if (!v.example?.trim()) err('Needs an example sentence.');
+    if (!v.uz?.trim()) err('Missing the Uzbek translation (EN–UZ exercises would break).');
+    if (!v.ru?.trim()) err('Missing the Russian translation (EN–RU exercises would break).');
+    if (v.uz && /[а-яё]/i.test(v.uz)) err('Uzbek must be in Latin script.');
+    if (v.ru && !/[а-яё]/i.test(v.ru)) err('Russian must be in Cyrillic.');
+    if ((v.wrongUz?.length ?? 0) < 2 || (v.wrongRu?.length ?? 0) < 2 || (v.wrongEn?.length ?? 0) < 2) err('Needs at least two distractors in English, Uzbek and Russian.');
+    for (const l of ['uz', 'ru']) if (review[l] !== 'approved') out.push({ kind: 'vocab', id: v.id, level: 'warning', message: `The ${l === 'uz' ? 'Uzbek' : 'Russian'} translation hasn't been reviewed.` });
+    return out;
+  }
+
   // ---------------------------------------------------------------- releases
   const snapshotOf = (id: number) => JSON.parse((db.prepare('SELECT snapshot FROM releases WHERE id = ?').get(id) as { snapshot: string }).snapshot) as Snapshot;
   const activeId = () => Number(meta.get('active_release') ?? 0);
@@ -164,10 +208,11 @@ export function createContent(db: DatabaseSync) {
     const order = new Map(MISSIONS.map((m, i) => [m.id, i]));
     const missions = Object.entries(snap.m).map(([mid, v]) => missionVersion(mid, v)).filter((m): m is MissionDef => !!m)
       .sort((a, b) => (order.get(a.id) ?? 1e6) - (order.get(b.id) ?? 1e6));
+    const vocab = snap.v ? Object.entries(snap.v).map(([vid, v]) => vocabVersion(vid, v)).filter((x): x is VocabItem => !!x) : VOCAB;
     const rel: LiveRelease = {
-      id, missions,
+      id, missions, vocab,
       bank: { all, get: (qid) => byId.get(qid), list: () => all },
-      publicJson: JSON.stringify({ release: id, questions: all.map(toPublic), missions }),
+      publicJson: JSON.stringify({ release: id, questions: all.map(toPublic), missions, vocab }),
     };
     cache.set(id, rel);
     if (cache.size > 4) for (const k of cache.keys()) { if (k !== activeId() && k !== id) { cache.delete(k); break; } }
@@ -184,6 +229,9 @@ export function createContent(db: DatabaseSync) {
     for (const [qid, v] of Object.entries(snap.q)) uq.run(v, qid);
     const um = db.prepare('UPDATE missions SET live_version = ? WHERE id = ?');
     for (const [mid, v] of Object.entries(snap.m)) um.run(v, mid);
+    db.exec('UPDATE vocab SET live_version = NULL;');
+    const uv = db.prepare('UPDATE vocab SET live_version = ? WHERE id = ?');
+    for (const [vid, v] of Object.entries(snap.v ?? {})) uv.run(v, vid);
     meta.set('active_release', String(id));
     return id;
   }
@@ -201,8 +249,19 @@ export function createContent(db: DatabaseSync) {
     return true;
   }
 
+  /** Existing installs: the built-in vocabulary joins the database in its own release. */
+  function migrateVocab() {
+    if ((db.prepare('SELECT COUNT(*) AS n FROM vocab').get() as { n: number }).n > 0) return;
+    tx(() => {
+      const base = snapshotOf(activeId());
+      const v: Record<string, number> = {};
+      for (const item of VOCAB) v[item.id] = saveVocab(item, { actor: null, review: { uz: 'approved', ru: 'approved' } }).version;
+      writeRelease({ ...base, v }, 'migration', 'Built-in vocabulary (moved into the database)', null, { vocab: VOCAB.length }, activeId());
+    });
+  }
+
   // ---------------------------------------------------------------- validation
-  type Problem = { kind: 'question' | 'mission'; id: string; level: 'error' | 'warning'; message: string };
+  type Problem = { kind: 'question' | 'mission' | 'vocab'; id: string; level: 'error' | 'warning'; message: string };
 
   function validateQuestion(q: Question): Problem[] {
     const { report } = validateImport([q]);
@@ -250,10 +309,21 @@ export function createContent(db: DatabaseSync) {
   }
 
   /** What a publish would change, and whether it can go live. */
-  function planPublish(sel: { questions?: string[]; missions?: string[] }) {
-    const base = activeId() ? snapshotOf(activeId()) : { q: {}, m: {} };
-    const next: Snapshot = { q: { ...base.q }, m: { ...base.m } };
-    const changes = { questionsAdded: [] as string[], questionsUpdated: [] as string[], questionsWithdrawn: [] as string[], missionsAdded: [] as string[], missionsUpdated: [] as string[], missionsWithdrawn: [] as string[] };
+  function planPublish(sel: { questions?: string[]; missions?: string[]; vocab?: string[] }) {
+    const base: Snapshot = activeId() ? snapshotOf(activeId()) : { q: {}, m: {} };
+    const next: Snapshot = { q: { ...base.q }, m: { ...base.m }, ...(base.v ? { v: { ...base.v } } : {}) };
+    const changes = { questionsAdded: [] as string[], questionsUpdated: [] as string[], questionsWithdrawn: [] as string[], missionsAdded: [] as string[], missionsUpdated: [] as string[], missionsWithdrawn: [] as string[], vocabChanged: [] as string[], vocabWithdrawn: [] as string[] };
+    const vocabProblems: Problem[] = [];
+    for (const id of sel.vocab ?? []) {
+      const row = vocabRow(id);
+      if (!row) continue;
+      next.v ??= {};
+      if (row.archived) { if (next.v[id] !== undefined) { delete next.v[id]; changes.vocabWithdrawn.push(id); } continue; }
+      if (next.v[id] === row.draft_version) continue;
+      next.v[id] = row.draft_version;
+      changes.vocabChanged.push(id);
+      vocabProblems.push(...validateVocab(vocabVersion(id, row.draft_version)!, JSON.parse(row.review)));
+    }
     for (const id of sel.questions ?? []) {
       const row = questionRow(id);
       if (!row) continue;
@@ -275,16 +345,19 @@ export function createContent(db: DatabaseSync) {
     const byId = new Map(qs.map((q) => [q.id, q]));
     const bank: QuestionBank = { get: (qid) => byId.get(qid), list: () => qs };
     const missions = Object.entries(next.m).map(([mid, v]) => missionVersion(mid, v)).filter((m): m is MissionDef => !!m);
-    const problems: Problem[] = [];
+    const problems: Problem[] = [...vocabProblems];
     for (const id of [...changes.questionsAdded, ...changes.questionsUpdated]) { const q = byId.get(id); if (q) problems.push(...validateQuestion(q)); }
     problems.push(...validateMissions(missions, bank));
+    // Vocabulary steps must use words that are live in this release.
+    const liveWords = new Set(next.v ? Object.keys(next.v) : VOCAB.map((x) => x.id));
+    for (const m of missions) for (const st of m.steps ?? []) if (st.kind === 'vocab') for (const w of st.items) if (!liveWords.has(w)) problems.push({ kind: 'mission', id: m.id, level: 'error', message: `Vocabulary step uses “${w}”, which isn't published.` });
     // A withdrawn question still used by a live mission blocks the release.
     for (const id of changes.questionsWithdrawn) for (const m of missions) if (m.steps?.some((s) => s.kind === 'question' && s.qid === id)) problems.push({ kind: 'question', id, level: 'error', message: `Mission "${m.title}" still uses it; take it out of that mission first.` });
     const empty = !Object.values(changes).some((l) => l.length);
     return { next, changes, problems, ok: !empty && !problems.some((p) => p.level === 'error'), empty };
   }
 
-  function publish(sel: { questions?: string[]; missions?: string[] }, note: string, actor: Actor) {
+  function publish(sel: { questions?: string[]; missions?: string[]; vocab?: string[] }, note: string, actor: Actor) {
     const plan = planPublish(sel);
     if (!plan.ok) return { ok: false as const, plan };
     // One transaction: if anything fails, the last working release stays active.
@@ -322,6 +395,7 @@ export function createContent(db: DatabaseSync) {
   function safeRelease(id: number) { try { return buildRelease(id); } catch { return live; } }
 
   migrateStatic();
+  migrateVocab();
   activate();
 
   return {
@@ -330,6 +404,7 @@ export function createContent(db: DatabaseSync) {
     activeId, buildRelease, snapshotOf, activate, ctxFor,
     questionRow, questionVersion, saveQuestion, validateQuestion,
     missionRow, missionVersion, saveMission, validateMissions, eligibleCount,
+    vocabRow, vocabVersion, saveVocab, validateVocab,
     planPublish, publish, rollback,
   };
 }
@@ -341,6 +416,7 @@ export interface QuestionRow {
   difficulty: string; type: string; pool: string; langs: string; batch_id: number | null; search: string; tags: string; rev: number;
   created_at: number; updated_at: number; updated_by: string | null;
 }
+export interface VocabRow { id: string; draft_version: number; live_version: number | null; archived: number; term: string; kind: string; city: string; topic: string; review: string; rev: number; updated_at: number; updated_by: string | null }
 export interface MissionRow { id: string; draft_version: number; live_version: number | null; archived: number; city: string; title: string; rev: number; created_at: number; updated_at: number; updated_by: string | null }
 
 export type { StepDef };

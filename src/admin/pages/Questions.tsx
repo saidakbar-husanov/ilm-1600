@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ChoiceId, Figure, Question } from '../../engine/types';
 import { QuestionPreview } from '../Preview';
+import { KeyCorrection } from './More';
 import {
   api, ApiError, backToList, Badge, CITY_LABEL, Dialog, download, DOMAIN_LABEL, DOMAINS, Empty, ErrorLine, fmtDate, go, Loading, n, notify,
   Page, Pager, Panel, ReasonDialog, rememberList, SECTION_LABEL, Select, setParam, Status, Text, useLoad, type Me, type Route,
@@ -225,6 +226,7 @@ export function QuestionEditor({ me, id }: { me: Me; id: string }) {
         {!isNew && canEdit && (data?.row.status === 'archived' || data?.row.status === 'withdrawing'
           ? <button className="btn" onClick={() => setDlg('restore')}>Restore</button>
           : <button className="btn" onClick={() => setDlg('archive')}>{data?.row.live_version ? 'Withdraw…' : 'Archive'}</button>)}
+        {!isNew && data?.live && me.perms.includes('content.publish') && <button className="btn" onClick={() => setDlg('key')}>Answer-key correction…</button>}
         {!isNew && me.perms.includes('content.publish') && <button className="btn primary" disabled={busy || dirty || data?.row.status === 'published'} title={dirty ? 'Save first' : undefined} onClick={publish}>Publish</button>}
       </>}>
       {conflict && <div className="banner err">{conflict} <button className="btn sm" onClick={() => reload()}>Reload their version</button></div>}
@@ -306,7 +308,8 @@ export function QuestionEditor({ me, id }: { me: Me; id: string }) {
         </aside>
       </div>
       {view && <Dialog title={`${id} · version ${view.v}`} onClose={() => setView(null)} wide><QuestionPreview question={view.q} /></Dialog>}
-      {dlg && <ReasonDialog title={dlg === 'restore' ? `Restore ${id}` : data?.row.live_version ? `Withdraw ${id} from future sessions` : `Archive ${id}`}
+      {dlg === 'key' && data?.live && <KeyCorrection question={data.live} onClose={() => setDlg(null)} onDone={reload} />}
+      {dlg && dlg !== 'key' && <ReasonDialog title={dlg === 'restore' ? `Restore ${id}` : data?.row.live_version ? `Withdraw ${id} from future sessions` : `Archive ${id}`}
         body={dlg !== 'restore' && data?.usedBy.length ? <p className="warn-line">Used by {data.usedBy.map((m) => m.title).join(', ')}. A live mission that still uses it will block the next publish.</p> : <p>{dlg === 'restore' ? 'It returns as a draft change; publish to make it live again.' : 'Past attempts and earned credit stay. It leaves the game at the next publish.'}</p>}
         confirmLabel={dlg === 'restore' ? 'Restore' : 'Withdraw'} onClose={() => setDlg(null)}
         onSubmit={async (r) => { await api('/admin/questions/bulk', { body: { ids: [id], action: dlg, reason: r } }); notify('Done.'); reload(); }} />}

@@ -75,7 +75,7 @@ export function Toasts() {
   useEffect(() => {
     pushToast = (t) => { const id = Date.now() + Math.random(); setList((l) => [...l, { ...t, id }]); setTimeout(() => setList((l) => l.filter((x) => x.id !== id)), t.kind === 'err' ? 7000 : 3500); };
   }, []);
-  return <div className="toasts" role="status" aria-live="polite">{list.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>;
+  return <div className="adm-toasts" role="status" aria-live="polite">{list.map((t) => <button key={t.id} className={`adm-toast ${t.kind}`} onClick={() => setList((l) => l.filter((x) => x.id !== t.id))} title="Dismiss">{t.text}</button>)}</div>;
 }
 
 // ------------------------------------------------------------------ UI pieces

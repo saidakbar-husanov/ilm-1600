@@ -12,6 +12,9 @@ import { newId } from '../src/engine/rules';
 import { DOMAINS_BY_SECTION, type CityId, type Domain, type MissionDef, type PlayerState, type Question, type Section } from '../src/engine/types';
 import { hashPassword, publicUser, setPassword, temporaryPassword, validateSignup } from './auth';
 import type { Actor, Content } from './content';
+import { createAdminMore } from './admin-more';
+import type { Rules } from './rules';
+import type { GameRules } from '../src/engine/config';
 import type { Db, Role, UserRow } from './db';
 import TEMPLATE from '../templates/question-import-template.json';
 
@@ -37,6 +40,7 @@ const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typ
 export interface AdminDeps {
   db: Db;
   content: Content;
+  rules: Rules;
   loadState: (userId: string) => PlayerState;
   saveState: (userId: string, s: PlayerState) => void;
   serial: <T>(userId: string, fn: () => T | Promise<T>) => Promise<T>;
@@ -49,10 +53,17 @@ export function createAdmin(deps: AdminDeps) {
   const { db, content } = deps;
   const raw = content.db;
   const actorOf = (u: UserRow): Actor => ({ id: u.id, name: u.username, role: u.role });
+  const more = createAdminMore({
+    content, loadState: deps.loadState, saveState: deps.saveState, serial: deps.serial,
+    players: () => raw.prepare("SELECT u.id, u.username, u.is_test, p.state FROM users u LEFT JOIN progress p ON p.user_id = u.id WHERE u.role = 'player'").all() as never,
+    draftOf: (id) => { const r = content.questionRow(id); return r ? content.questionVersion(id, r.draft_version) : undefined; },
+  });
 
   // ------------------------------------------------------------------ helpers
   const contentKey = (q: Question) => `${q.passage ?? ''}|${q.stem}|${(q.choices ?? []).map((c) => c.text).join('|')}`.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const qHash = (q: Question) => content.sha(JSON.stringify(q));
+  /** Key-order-independent JSON, so the same question always compares equal. */
+  const canon = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v as Json).filter((k) => (v as Json)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Json)[k])}`).join(',')}}` : JSON.stringify(v ?? null));
+  const normalized = (q: Question) => validateImport([q]).questions[0] ?? q;
   function draftOf(id: string): Question | undefined { const r = content.questionRow(id); return r ? content.questionVersion(id, r.draft_version) : undefined; }
   function statusOf(r: { archived: number; live_version: number | null; draft_version: number }) {
     if (r.archived) return r.live_version ? 'withdrawing' : 'archived';
@@ -117,12 +128,12 @@ export function createAdmin(deps: AdminDeps) {
     if (!list.length) return { error: 'No questions found in this file. Expected { "format": "ilm1600-question-import@1", "questions": [ … ] }.' };
     if (list.length > 5000) return { error: `This file has ${list.length} questions; import at most 5,000 at a time.` };
     // Existing content, for unchanged / conflict / likely-duplicate checks.
-    const existing = new Map<string, { hash: string; key: string }>();
+    const existing = new Map<string, { cur: Question; key: string }>();
     const keyToId = new Map<string, string>();
-    for (const r of raw.prepare('SELECT q.id, v.content, v.hash FROM questions q JOIN question_versions v ON v.question_id = q.id AND v.version = q.draft_version').all() as { id: string; content: string; hash: string }[]) {
+    for (const r of raw.prepare('SELECT q.id, v.content FROM questions q JOIN question_versions v ON v.question_id = q.id AND v.version = q.draft_version').all() as { id: string; content: string }[]) {
       const q = JSON.parse(r.content) as Question;
       const key = contentKey(q);
-      existing.set(r.id, { hash: r.hash, key });
+      existing.set(r.id, { cur: q, key });
       keyToId.set(key, r.id);
     }
     const seenIds = new Map<string, number>();
@@ -153,10 +164,11 @@ export function createAdmin(deps: AdminDeps) {
       const dupOf = keyToId.get(key);
       const duplicateOf = dupInFile && dupInFile !== id ? dupInFile : dupOf && dupOf !== q.id ? dupOf : undefined;
       if (!ex) return { row: rowNo, id: q.id, outcome: 'new', problems, warnings, duplicateOf, question: q };
-      if (ex.hash === qHash(q)) return { row: rowNo, id: q.id, outcome: 'unchanged', problems, warnings, question: q };
-      const cur = draftOf(q.id)!;
-      const changedFields = (['section', 'domain', 'skill', 'difficulty', 'type', 'passage', 'stem', 'choices', 'answer', 'explanation', 'figure', 'pool'] as const)
-        .filter((f) => JSON.stringify(cur[f] ?? null) !== JSON.stringify(q[f] ?? null));
+      // Both sides go through the same normalisation, so field order or defaults never look like a change.
+      const cur = normalized(ex.cur);
+      const fields = ['section', 'domain', 'skill', 'difficulty', 'type', 'passage', 'stem', 'choices', 'answer', 'explanation', 'figure', 'pool', 'presentation', 'city'] as const;
+      const changedFields = fields.filter((f) => canon(cur[f]) !== canon(q[f]));
+      if (!changedFields.length) return { row: rowNo, id: q.id, outcome: 'unchanged', problems, warnings, question: q };
       return { row: rowNo, id: q.id, outcome: 'conflict', problems, warnings, duplicateOf, changedFields, question: q };
     });
     // Rows the F&F conversion had to skip (picture answer choices, missing pictures) are invalid rows too.
@@ -212,10 +224,12 @@ export function createAdmin(deps: AdminDeps) {
       const gate = trialGate(s, section);
       const label = section === 'math' ? 'Math' : 'English';
       const st = sectionStatus(s, section);
-      const player = gate.reasons.map((r) => r.startsWith(`${''}`) ? r : r);
+      const player = gate.reasons;
       const detail: string[] = [];
-      if (s.activeDays.length < 60) detail.push(`${label} trial requires 60 active study days. This player has ${s.activeDays.length} and needs ${60 - s.activeDays.length} more.`);
-      if (st.counts.distinct < 2000) detail.push(`${label} trial requires 2,000 distinct correct ${label} answers. This player has ${st.counts.distinct.toLocaleString('en-US')} and needs ${(2000 - st.counts.distinct).toLocaleString('en-US')} more.`);
+      const R = deps.rules.current();
+      const fmt = (x: number) => x.toLocaleString('en-US');
+      if (s.activeDays.length < R.requiredDays) detail.push(`${label} trial requires ${R.requiredDays} active study days. This player has ${s.activeDays.length} and needs ${R.requiredDays - s.activeDays.length} more.`);
+      if (st.counts.distinct < R.requiredDistinct) detail.push(`${label} trial requires ${fmt(R.requiredDistinct)} distinct correct ${label} answers. This player has ${fmt(st.counts.distinct)} and needs ${fmt(R.requiredDistinct - st.counts.distinct)} more.`);
       if (s.trials[section].remediation) detail.push(...player.filter((r) => r.startsWith('targeted')).map((r) => `Before a retry: ${r}.`));
       if (s.trials[section].passed) detail.push(`${label} trial already passed.`);
       const pool = trialPool(section, s);
@@ -590,20 +604,21 @@ export function createAdmin(deps: AdminDeps) {
       if (method === 'GET' && !id) {
         const pendingQ = raw.prepare('SELECT id, draft_version, live_version, archived, section, domain, skill, updated_at, updated_by FROM questions WHERE (archived = 0 AND (live_version IS NULL OR live_version != draft_version)) OR (archived = 1 AND live_version IS NOT NULL) ORDER BY updated_at DESC LIMIT 2000').all() as Json[];
         const pendingM = raw.prepare('SELECT id, draft_version, live_version, archived, city, title, updated_at, updated_by FROM missions WHERE (archived = 0 AND (live_version IS NULL OR live_version != draft_version)) OR (archived = 1 AND live_version IS NOT NULL) ORDER BY updated_at DESC').all() as Json[];
+        const pendingV = raw.prepare('SELECT id, draft_version, live_version, archived, term, city, updated_at, updated_by FROM vocab WHERE (archived = 0 AND (live_version IS NULL OR live_version != draft_version)) OR (archived = 1 AND live_version IS NOT NULL) ORDER BY updated_at DESC').all() as Json[];
         const history = raw.prepare('SELECT id, at, by, kind, note, changes, based_on FROM releases ORDER BY id DESC LIMIT 100').all() as Json[];
         return ok({
           active: content.activeId(),
-          pending: { questions: pendingQ.map((r) => ({ ...r, status: statusOf(r as never) })), missions: pendingM.map((r) => ({ ...r, status: statusOf(r as never) })) },
+          pending: { questions: pendingQ.map((r) => ({ ...r, status: statusOf(r as never) })), missions: pendingM.map((r) => ({ ...r, status: statusOf(r as never) })), vocab: pendingV.map((r) => ({ ...r, status: statusOf(r as never) })) },
           history: history.map((h) => ({ ...h, changes: JSON.parse(String(h.changes)) })),
         });
       }
       if (method === 'POST' && id === 'plan') {
         const deny = need('content.edit'); if (deny) return deny;
-        return ok(content.planPublish({ questions: ids(b.questions), missions: ids(b.missions) }));
+        return ok(content.planPublish({ questions: ids(b.questions), missions: ids(b.missions), vocab: ids(b.vocab) }));
       }
       if (method === 'POST' && id === 'publish') {
         const deny = need('content.publish'); if (deny) return deny;
-        const r = content.publish({ questions: ids(b.questions), missions: ids(b.missions) }, str(b.note, 300), actor);
+        const r = content.publish({ questions: ids(b.questions), missions: ids(b.missions), vocab: ids(b.vocab) }, str(b.note, 300), actor);
         if (!r.ok) return bad(422, r.plan.empty ? 'Nothing to publish in this selection.' : 'This release can’t go live yet. Fix the problems listed.', { plan: r.plan });
         return ok({ release: r.release, changes: r.plan.changes });
       }
@@ -622,7 +637,7 @@ export function createAdmin(deps: AdminDeps) {
     }
 
     // ---------------------------------------------------------------- trials
-    if (area === 'trials' && method === 'GET') return ok({ pools: (['math', 'rw'] as Section[]).map((s) => trialPool(s)) });
+    if (area === 'trials' && method === 'GET') { const r = deps.rules.current(); return ok({ pools: (['math', 'rw'] as Section[]).map((s) => trialPool(s)), rules: { trialSize: r.trialSize, trialPerDomain: r.trialPerDomain, trialPass: r.trialPass, remediationRequired: r.remediationRequired, requiredDistinct: r.requiredDistinct } }); }
 
     // ---------------------------------------------------------------- players
     if (area === 'players') {
@@ -761,6 +776,31 @@ export function createAdmin(deps: AdminDeps) {
       }
     }
 
+    // ---------------------------------------------------------------- game rules
+    if (area === 'rules') {
+      const R = deps.rules;
+      if (method === 'GET') return ok({ current: R.current(), defaults: R.defaults, versions: R.list(), appliedId: R.appliedId() });
+      const deny = need('rules.edit'); if (deny) return deny;
+      const candidate = b.rules as GameRules;
+      const states = playerStates().filter((p) => p.state && !p.is_test).map((p) => JSON.parse(p.state!) as PlayerState);
+      if (method === 'POST' && id === 'simulate') {
+        const r = R.simulate(candidate, states);
+        return r.ok ? ok(r) : bad(400, 'These rules are inconsistent.', { problems: r.problems });
+      }
+      if (method === 'POST' && !id) {
+        const note = str(b.note, 500);
+        if (!note) return bad(400, 'Explain the change (it goes into the version history).');
+        const effectiveAt = Number(b.effectiveAt) || Date.now();
+        const before = R.current();
+        const sim = R.simulate(candidate, states);
+        if (!sim.ok) return bad(400, 'These rules are inconsistent.', { problems: sim.problems });
+        const r = R.save(candidate, effectiveAt, note, actor.name);
+        if (!r.ok) return bad(400, 'These rules are inconsistent.', { problems: r.problems });
+        content.audit(actor, 'rules.change', { type: 'rules', id: String(r.id) }, { effectiveAt, before, after: candidate, playersAffected: sim.players }, note);
+        return ok({ id: r.id, effectiveAt, players: sim.players });
+      }
+    }
+
     // ---------------------------------------------------------------- audit
     if (area === 'audit' && method === 'GET') {
       const deny = need('audit.view'); if (deny) return deny;
@@ -772,6 +812,8 @@ export function createAdmin(deps: AdminDeps) {
       return ok({ items: rows.map((r) => ({ ...r, details: JSON.parse(String(r.details || '{}')) })) });
     }
 
+    const extra = await more.handle(method, path, url, b, actor, (p) => can(role, p as Perm));
+    if (extra) return extra;
     return bad(404, 'Not found');
   }
 

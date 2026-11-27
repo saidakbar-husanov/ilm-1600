@@ -3,10 +3,14 @@ import type { AnswerKey, Difficulty } from './types';
 // ---------------------------------------------------------------------------
 // XP
 
+// Live, Owner-editable rule values (see engine/config.ts). Defaults are the specification's.
 export const BASE_XP: Record<Difficulty, number> = { easy: 10, medium: 20, hard: 35 };
-export const COMEBACK_XP = 15;
-export const STREAK_GROWTH = 1.15;
-export const MAX_MULTIPLIER = 4;
+export let COMEBACK_XP = 15;
+export let STREAK_GROWTH = 1.15;
+export let MAX_MULTIPLIER = 4;
+export function setXpRules(r: { baseXp: Record<Difficulty, number>; comebackXp: number; streakGrowth: number; maxMultiplier: number }) {
+  Object.assign(BASE_XP, r.baseXp); COMEBACK_XP = r.comebackXp; STREAK_GROWTH = r.streakGrowth; MAX_MULTIPLIER = r.maxMultiplier;
+}
 
 /** s = current streak including the answer just submitted (s >= 1). */
 export function streakMultiplier(s: number): number {

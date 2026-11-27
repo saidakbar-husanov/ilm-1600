@@ -1,7 +1,7 @@
 import type { CityId, Credit, PlayerState, Section } from './types';
 
 /** Per-section pacing anchors: [effective progress, section level]. */
-export const ANCHORS: ReadonlyArray<readonly [number, number]> = [
+export const ANCHORS: [number, number][] = [
   [0, 0],
   [330, 200],
   [760, 400],
@@ -10,10 +10,17 @@ export const ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [2000, 790],
 ];
 
-export const REQUIRED_DISTINCT = 2000;
-export const REQUIRED_DAYS = 60;
-export const PRE_TRIAL_CAP = 790;
-export const BONUS_CAP = 50;
+// Live, Owner-editable rule values (see engine/config.ts). Defaults are the specification's.
+export let REQUIRED_DISTINCT = 2000;
+export let REQUIRED_DAYS = 60;
+export let PRE_TRIAL_CAP = 790;
+export let BONUS_CAP = 50;
+export const BONUS_WEIGHTS = { medium: 0.05, hard: 0.1 };
+export function setLevelRules(r: { anchors: [number, number][]; requiredDistinct: number; requiredDays: number; preTrialCap: number; bonusCap: number; bonusWeights: { medium: number; hard: number } }) {
+  ANCHORS.splice(0, ANCHORS.length, ...r.anchors.map(([a, b]) => [a, b] as [number, number]));
+  REQUIRED_DISTINCT = r.requiredDistinct; REQUIRED_DAYS = r.requiredDays; PRE_TRIAL_CAP = r.preTrialCap; BONUS_CAP = r.bonusCap;
+  Object.assign(BONUS_WEIGHTS, r.bonusWeights);
+}
 
 export interface SectionCounts {
   distinct: number;
@@ -51,7 +58,7 @@ export function levelFor(c: SectionCounts, trialPassed: boolean): number {
 
 /** Bonus for harder work, capped at 50 question-equivalents. Used for map progression only. */
 export function difficultyBonus(c: SectionCounts): number {
-  return Math.min(BONUS_CAP, 0.05 * c.medium + 0.1 * c.hard);
+  return Math.min(BONUS_CAP, BONUS_WEIGHTS.medium * c.medium + BONUS_WEIGHTS.hard * c.hard);
 }
 
 export function effectiveProgress(c: SectionCounts): number {

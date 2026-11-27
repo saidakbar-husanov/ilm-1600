@@ -154,6 +154,7 @@ export function validateImport(
     const q: Question = {
       id, section: section!, domain: domain!, skill, difficulty: difficulty!, type, stem,
       passage: str(r.passage) || undefined, choices, answer: answer!, explanation, figure, pool,
+      ...(r.presentation && typeof r.presentation === 'object' ? { presentation: r.presentation as Question['presentation'] } : {}),
       city: (str(r.city) || undefined) as Question['city'],
       source: { origin: str((r.source as Raw)?.origin) || str(r.source) || 'import', ref: str((r.source as Raw)?.ref) || undefined, version: Number((r.source as Raw)?.version) || undefined },
     };

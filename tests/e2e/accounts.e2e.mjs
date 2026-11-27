@@ -99,7 +99,7 @@ async function run(label, viewport, touch, who) {
   await page.locator('.repair .choice').first().click();
   await page.locator('.runner-foot .btn.primary').click();
   await page.locator('.qstep .choices .choice').first().waitFor();
-  await page.locator('.runner-head .icon-btn').click();
+  await page.locator('.runner-head .icon-btn[aria-label^="Close mission"]').click();
 
   // ---- Server state: character and progress saved to the account
   const st = await page.evaluate(async () => (await fetch('/api/journey/state', { credentials: 'same-origin' })).json());

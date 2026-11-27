@@ -35,8 +35,10 @@ export function PreviewControls({ device, setDevice, lang, setLang, scene, setSc
   );
 }
 
+const NO_MISSIONS: MissionDef[] = [];
+
 /** Runs `mission` with `questions` available, as a test player who has done its prerequisites. */
-export function MissionPreview({ mission, questions, missions = [], lang, device, scene = false, nonce = 0 }: { mission: MissionDef; questions: Question[]; missions?: MissionDef[]; lang: Lang; device: 'laptop' | 'phone'; scene?: boolean; nonce?: number }) {
+export function MissionPreview({ mission, questions, missions = NO_MISSIONS, lang, device, scene = false, nonce = 0 }: { mission: MissionDef; questions: Question[]; missions?: MissionDef[]; lang: Lang; device: 'laptop' | 'phone'; scene?: boolean; nonce?: number }) {
   const store = useMemo(() => {
     upsertItems(questions);
     const s = buildSandboxState('tashkent-mid', Date.now(), SIGNATURE_BY_CITY);

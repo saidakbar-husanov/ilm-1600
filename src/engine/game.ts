@@ -20,11 +20,15 @@ export interface GameContext {
   release?: number;
 }
 
-export const TRIAL_SIZE = 20;
-export const TRIAL_PER_DOMAIN = 5;
-export const TRIAL_PASS = 0.8;
-export const REMEDIATION_REQUIRED = 10;
-export const MIN_SCORED_FOR_DAY = 5;
+// Live, Owner-editable rule values (see engine/config.ts). Defaults are the specification's.
+export let TRIAL_SIZE = 20;
+export let TRIAL_PER_DOMAIN = 5;
+export let TRIAL_PASS = 0.8;
+export let REMEDIATION_REQUIRED = 10;
+export let MIN_SCORED_FOR_DAY = 5;
+export function setGameRules(r: { trialSize: number; trialPerDomain: number; trialPass: number; remediationRequired: number; minScoredForDay: number }) {
+  TRIAL_SIZE = r.trialSize; TRIAL_PER_DOMAIN = r.trialPerDomain; TRIAL_PASS = r.trialPass; REMEDIATION_REQUIRED = r.remediationRequired; MIN_SCORED_FOR_DAY = r.minScoredForDay;
+}
 const REVIEW_DELAY_MS = 20 * 3600 * 1000;
 const VOCAB_INTERVALS_H = [0, 0.15, 24, 72, 168, 504];
 

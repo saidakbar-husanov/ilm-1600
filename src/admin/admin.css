@@ -42,7 +42,7 @@ body.admin #root { height: auto; min-height: 100vh; }
 .nav-foot { margin-top: auto; padding: 1rem 0.5rem 0.2rem; font-size: 0.82rem; display: grid; gap: 0.35rem; color: #b8c4da; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .nav-foot .link { color: #b8c4da; }
 .nav-foot a { padding: 0; }
-.nav-toggle { display: none; }
+.admin .nav-toggle { display: none; position: fixed; top: 0.6rem; left: 0.6rem; z-index: 41; }
 .content { min-width: 0; }
 .page { padding: 1.4rem 2rem 4rem; max-width: 1500px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
@@ -142,9 +142,9 @@ table.import tr.o-invalid td { background: color-mix(in srgb, var(--coral) 6%, t
 .dlg header h2 { margin: 0; font-size: 1.05rem; }
 .dlg .x { border: 0; background: none; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--muted); }
 .dlg-body { padding: 1rem 1.1rem; display: grid; gap: 0.8rem; }
-.toasts { position: fixed; bottom: 1rem; right: 1rem; display: grid; gap: 0.5rem; z-index: 60; }
-.toasts .toast { background: #13213a; color: #fff; padding: 0.6rem 1rem; border-radius: 10px; box-shadow: var(--shadow); max-width: 460px; font-weight: 600; }
-.toasts .toast.err { background: var(--coral); }
+.adm-toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; z-index: 60; }
+.adm-toast { background: #13213a; color: #fff; padding: 0.6rem 1rem; border-radius: 10px; box-shadow: var(--shadow); max-width: 460px; font: inherit; font-weight: 600; border: 0; text-align: left; cursor: pointer; }
+.adm-toast.err { background: var(--coral); }
 .banner { border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.9rem; }
 .banner.warn { background: light-dark(#fff3da, #3a2e12); color: light-dark(#6d4600, #ffd48a); }
 .banner.err { background: light-dark(#ffe3dd, #44201a); color: light-dark(#8c2414, #ffb4a4); }
@@ -199,6 +199,7 @@ table.import tr.o-invalid td { background: color-mix(in srgb, var(--coral) 6%, t
 .pv-frame .pv-game { position: absolute; inset: 0; }
 .pv-frame .runner { position: absolute; inset: 0; width: 100%; max-width: none; }
 .pv-frame .scrim, .pv-frame .toasts { position: absolute; }
+.pv-frame .toasts { top: 70px; }
 .pv-error { color: #fff; padding: 1rem; }
 
 @media (max-width: 1180px) {
@@ -210,7 +211,7 @@ table.import tr.o-invalid td { background: color-mix(in srgb, var(--coral) 6%, t
   .shell { grid-template-columns: minmax(0, 1fr); }
   .nav { position: fixed; z-index: 40; width: 260px; left: -270px; transition: left 0.2s; }
   .shell.nav-open .nav { left: 0; }
-  .nav-toggle { display: inline-flex; position: fixed; top: 0.6rem; left: 0.6rem; z-index: 41; }
+  .admin .nav-toggle { display: inline-flex; }
   .page { padding: 3.2rem 1rem 4rem; }
   .cols { grid-template-columns: minmax(0, 1fr); }
   .form-grid .span2 { grid-column: auto; }
@@ -218,3 +219,7 @@ table.import tr.o-invalid td { background: color-mix(in srgb, var(--coral) 6%, t
   .choice-row .why { grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce) { .nav { transition: none; } }
+.anchor { display: inline-flex; gap: 0.3rem; align-items: center; background: var(--paper-2); border-radius: 8px; padding: 0.3rem 0.5rem; }
+.anchor input { width: 5.5rem; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem; background: light-dark(#fff, #0f1522); color: var(--ink); }
+blockquote { margin: 0.4rem 0; padding: 0.5rem 0.8rem; border-left: 3px solid var(--saffron); background: var(--paper-2); border-radius: 0 8px 8px 0; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
