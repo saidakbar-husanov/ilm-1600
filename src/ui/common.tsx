@@ -9,6 +9,7 @@ export const ICONS: Record<string, string> = {
   words: 'M4 5h7v14H4zM13 5h7v14h-7M7 9h1M16 9h1M7 13h1',
   me: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.6-6 8-6s8 2 8 6',
   close: 'M6 6l12 12M18 6L6 18',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   back: 'M15 5l-7 7 7 7',
   calc: 'M6 3h12v18H6zM9 7h6M9 11h1M12 11h1M15 11h1M9 14h1M12 14h1M15 14h1M9 17h1M12 17h4',
   bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',

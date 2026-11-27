@@ -1,1 +1,1 @@
-{ "extends": "./tsconfig.json", "compilerOptions": { "types": ["node"], "noUnusedLocals": true }, "include": ["src", "tests/*.ts", "types/sandbox"] }
+{ "extends": "./tsconfig.json", "compilerOptions": { "types": ["node"], "noUnusedLocals": true }, "include": ["src", "server", "tests/*.ts", "types/sandbox"] }

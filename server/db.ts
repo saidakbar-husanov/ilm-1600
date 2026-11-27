@@ -3,7 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export interface UserRow { id: string; username: string; display_name: string; email: string | null; pass_hash: string; pass_salt: string; created_at: number; last_login: number | null }
+export type Role = 'player' | 'editor' | 'admin' | 'owner';
+export interface UserRow {
+  id: string; username: string; display_name: string; email: string | null; pass_hash: string; pass_salt: string; created_at: number; last_login: number | null;
+  role: Role; status: 'active' | 'suspended'; must_change_password: number; temp_expires: number | null; is_test: number;
+}
 
 export function openDb(file: string) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
@@ -34,6 +38,14 @@ export function openDb(file: string) {
       updated_at INTEGER NOT NULL
     );
   `);
+  // Staff roles, suspensions, temporary passwords and test accounts (added later; existing rows keep working).
+  const cols = new Set((db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name));
+  const addCol = (name: string, ddl: string) => { if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${ddl}`); };
+  addCol('role', "role TEXT NOT NULL DEFAULT 'player'");
+  addCol('status', "status TEXT NOT NULL DEFAULT 'active'");
+  addCol('must_change_password', 'must_change_password INTEGER NOT NULL DEFAULT 0');
+  addCol('temp_expires', 'temp_expires INTEGER');
+  addCol('is_test', 'is_test INTEGER NOT NULL DEFAULT 0');
   const q = {
     insertUser: db.prepare('INSERT INTO users (id, username, display_name, email, pass_hash, pass_salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
@@ -48,6 +60,13 @@ export function openDb(file: string) {
     getState: db.prepare('SELECT state FROM progress WHERE user_id = ?'),
     putState: db.prepare('INSERT INTO progress (user_id, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at'),
     countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+    setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
+    setStatus: db.prepare('UPDATE users SET status = ? WHERE id = ?'),
+    setTest: db.prepare('UPDATE users SET is_test = ? WHERE id = ?'),
+    setPassword: db.prepare('UPDATE users SET pass_hash = ?, pass_salt = ?, must_change_password = ?, temp_expires = ? WHERE id = ?'),
+    dropSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+    countRole: db.prepare('SELECT COUNT(*) AS n FROM users WHERE role = ? AND status = \'active\''),
+    staff: db.prepare("SELECT * FROM users WHERE role IN ('owner','admin','editor') ORDER BY role, username"),
   };
   return {
     db,
@@ -64,6 +83,13 @@ export function openDb(file: string) {
     getState: (userId: string) => (q.getState.get(userId) as { state: string } | undefined)?.state,
     putState: (userId: string, state: string, now: number) => { q.putState.run(userId, state, now); },
     countUsers: () => (q.countUsers.get() as { n: number }).n,
+    setRole: (id: string, role: Role) => { q.setRole.run(role, id); },
+    setStatus: (id: string, status: 'active' | 'suspended') => { q.setStatus.run(status, id); },
+    setTest: (id: string, isTest: boolean) => { q.setTest.run(isTest ? 1 : 0, id); },
+    setPassword: (id: string, hash: string, salt: string, mustChange: boolean, tempExpires: number | null) => { q.setPassword.run(hash, salt, mustChange ? 1 : 0, tempExpires, id); },
+    dropSessions: (id: string) => { q.dropSessions.run(id); },
+    countRole: (role: Role) => (q.countRole.get(role) as { n: number }).n,
+    staff: () => q.staff.all() as unknown as UserRow[],
     close: () => db.close(),
   };
 }

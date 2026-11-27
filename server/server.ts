@@ -3,26 +3,32 @@
 // Environment:
 //   PORT (8080) · DB_FILE (data/ilm1600.db) · STATIC_DIR (dist/ilm1600)
 //   SECURE_COOKIES=1 behind HTTPS · DEFAULT_TZ (Asia/Tashkent)
+//   ILM_SETUP_CODE (optional): fixed first-Owner setup code instead of a random one printed at start.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
-import { buildBank } from '../src/content/bank';
-import { MISSIONS } from '../src/content/cities';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { applyAction, createInitialState, normalizeState, type Action } from '../src/engine/game';
 import { isValidTimeZone } from '../src/engine/rules';
 import { toPublic, type PlayerState } from '../src/engine/types';
-import { publicUser, RateLimiter, sha256, signIn, signUp, userForToken, SESSION_TTL } from './auth';
+import { createAdmin, makeSetupCode } from './admin';
+import { passwordProblem, publicUser, RateLimiter, setPassword, sha256, signIn, signUp, userForToken, SESSION_TTL } from './auth';
+import { createContent } from './content';
 import { openDb, type Db } from './db';
 
-const bank = buildBank();
-const PUBLIC_QUESTIONS = JSON.stringify(bank.all.map(toPublic));
 const ALLOWED = new Set(['setLanguage', 'setSettings', 'setTimeZone', 'setLocation', 'markOnboarding', 'startMission', 'saveStep', 'revealSolution', 'submitAnswer', 'reviewMistake', 'completeMission', 'abandonMission', 'vocabAnswer', 'startTrial', 'submitTrialAnswer', 'finishTrial']);
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
-export interface ServerOptions { dbFile?: string; staticDir?: string; secureCookies?: boolean; defaultTz?: string }
+export interface ServerOptions { dbFile?: string; staticDir?: string; secureCookies?: boolean; defaultTz?: string; mediaDir?: string; setupCode?: string; quiet?: boolean }
 
 export function createApp(opts: ServerOptions = {}) {
-  const db: Db = openDb(opts.dbFile ?? process.env.DB_FILE ?? join(process.cwd(), 'data', 'ilm1600.db'));
+  const dbFile = opts.dbFile ?? process.env.DB_FILE ?? join(process.cwd(), 'data', 'ilm1600.db');
+  const db: Db = openDb(dbFile);
+  // Questions, missions and releases live in the database; built-in content becomes release 1 on first start.
+  const content = createContent(db.db);
+  // Uploaded question pictures live next to the database (on the persistent disk), not in the build.
+  const mediaDir = resolve(opts.mediaDir ?? process.env.MEDIA_DIR ?? join(dbFile === ':memory:' ? join(process.cwd(), 'data') : dirname(dbFile), 'media'));
+  let setupCode: string | null = db.countRole('owner') === 0 ? (opts.setupCode ?? process.env.ILM_SETUP_CODE ?? makeSetupCode()) : null;
+  if (setupCode && !opts.quiet) console.log(`\n  Ilm 1600 admin setup — no Owner yet.\n  Open /admin and enter this one-time setup code: ${setupCode}\n`);
   const staticDir = resolve(opts.staticDir ?? process.env.STATIC_DIR ?? join(process.cwd(), 'dist', 'ilm1600'));
   const secure = opts.secureCookies ?? process.env.SECURE_COOKIES === '1';
   const defaultTz = opts.defaultTz ?? process.env.DEFAULT_TZ ?? 'Asia/Tashkent';
@@ -66,10 +72,30 @@ export function createApp(opts: ServerOptions = {}) {
     return m?.[1];
   };
   const ipOf = (req: IncomingMessage) => (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim() || req.socket.remoteAddress || '?';
-  async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string, unknown>> {
     let raw = '';
-    for await (const chunk of req) { raw += chunk; if (raw.length > 64_000) throw Object.assign(new Error('Request too large'), { status: 413 }); }
+    for await (const chunk of req) { raw += chunk; if (raw.length > limit) throw Object.assign(new Error(limit > 64_000 ? 'This file is too large (25 MB at most). Split it into smaller files.' : 'Request too large'), { status: 413 }); }
     try { return raw ? JSON.parse(raw) : {}; } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
+  }
+
+  const clip = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const admin = createAdmin({
+    db, content, mediaDir,
+    loadState: (id) => loadState(id, Date.now()),
+    saveState: (id, s) => db.putState(id, JSON.stringify(s), Date.now()),
+    serial,
+    setupCode: () => setupCode,
+    clearSetupCode: () => { setupCode = null; },
+  });
+  /** Server-side journey events: reliable, and never written for previews or test accounts. */
+  function logActionEvents(userId: string, isTest: boolean, action: Action, s: PlayerState, result: { ok: boolean; kind?: string }, before: { unlocks: number; completed: number }, t: number) {
+    if (isTest || !result.ok) return;
+    const ins = content.db.prepare('INSERT INTO events(at, user_id, kind, city, mission_id, release, device, lang, step, meta) VALUES(?,?,?,?,?,?,?,?,?,?)');
+    const run = 'runId' in action && typeof action.runId === 'string' ? s.runs[action.runId] : undefined;
+    const dev = s.settings.device === 'auto' ? null : s.settings.device;
+    if (action.type === 'startMission' && run && !(result as { existing?: boolean }).existing) ins.run(t, userId, 'mission_start', run.city, run.missionId, run.release ?? content.live.id, dev, s.language, null, '{}');
+    if (action.type === 'completeMission' && run?.completedAt === t) ins.run(t, userId, 'mission_complete', run.city, run.missionId, run.release ?? content.live.id, dev, s.language, null, '{}');
+    if (s.unlocks.length > before.unlocks) for (const u of s.unlocks.slice(before.unlocks)) ins.run(t, userId, 'unlock', run?.city ?? s.location.city, run?.missionId ?? null, content.live.id, dev, s.language, null, JSON.stringify({ unlock: u }));
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -78,10 +104,26 @@ export function createApp(opts: ServerOptions = {}) {
       // Cross-site request guard: browsers cannot add this header without CORS, which we never allow.
       if (req.headers['x-ilm'] !== '1') return json(res, 403, { error: 'Missing request header' });
     }
-    if (path === '/api/health') return json(res, 200, { ok: true, app: 'Ilm 1600', users: db.countUsers(), questions: bank.all.length });
+    if (path === '/api/health') return json(res, 200, { ok: true, app: 'Ilm 1600', users: db.countUsers(), questions: content.live.bank.all.length, release: content.live.id });
     if (path === '/api/journey/questions' && req.method === 'GET') {
-      res.writeHead(200, headers({ 'content-type': 'application/json', 'cache-control': 'private, max-age=300' }));
-      return res.end(PUBLIC_QUESTIONS);
+      res.writeHead(200, headers({ 'content-type': 'application/json', 'cache-control': 'no-cache' }));
+      return res.end(JSON.stringify(content.live.bank.all.map(toPublic)));
+    }
+    // Live content for the game: public questions (no keys) and missions. ?release=N serves the
+    // release a student's mission started with, so an active session keeps its content.
+    if (path === '/api/journey/content' && req.method === 'GET') {
+      const want = Number(new URL(req.url ?? '', 'http://x').searchParams.get('release') ?? 0);
+      let rel = content.live;
+      if (want && want !== rel.id) { try { rel = content.buildRelease(want); } catch { return json(res, 404, { error: 'No such release' }); } }
+      res.writeHead(200, headers({ 'content-type': 'application/json', 'cache-control': want ? 'private, max-age=86400' : 'no-cache' }));
+      return res.end(rel.publicJson);
+    }
+    if (path.startsWith('/api/admin/')) {
+      const u = userForToken(db, tokenOf(req), now);
+      const b = req.method === 'POST' || req.method === 'PUT' ? await body(req, path.startsWith('/api/admin/import/') ? 25_000_000 : 1_000_000) : {};
+      if (req.method === 'PUT' && req.headers['x-ilm'] !== '1') return json(res, 403, { error: 'Missing request header' });
+      const r = await admin.handle(req.method ?? 'GET', path, new URL(req.url ?? '', 'http://x'), b, u, ipOf(req));
+      return json(res, r.status, r.body, r.headers ?? {});
     }
     if (path === '/api/auth/signup' && req.method === 'POST') {
       if (!signUpLimit.allow(ipOf(req), now)) return json(res, 429, { error: 'Too many sign-ups from this network. Try again later.' });
@@ -112,6 +154,21 @@ export function createApp(opts: ServerOptions = {}) {
     const user = userForToken(db, tokenOf(req), now);
     if (!user) return json(res, 401, { error: 'Please sign in.' });
     if (path === '/api/auth/me') return json(res, 200, { user: publicUser(user) });
+    if (path === '/api/auth/password' && req.method === 'POST') {
+      const b = await body(req);
+      const check = await signIn(db, { username: user.username, password: b.current }, now);
+      if (!check.ok) return json(res, 401, { error: 'Your current password is not correct.', field: 'current' });
+      const problem = passwordProblem(b.next, user.username);
+      if (problem) return json(res, 400, { error: problem, field: 'next' });
+      if (b.next === b.current) return json(res, 400, { error: 'Choose a password different from the temporary one.', field: 'next' });
+      await setPassword(db, user.id, String(b.next), { now });
+      const s = await signIn(db, { username: user.username, password: b.next }, now);
+      if (!s.ok) return json(res, 500, { error: 'Server error' });
+      content.audit({ id: user.id, name: user.username, role: user.role }, 'account.password-changed', { type: 'user', id: user.id });
+      return json(res, 200, { user: s.user }, { 'set-cookie': cookie(s.token, SESSION_TTL) });
+    }
+    // After a temporary password, nothing else works until a new one is chosen.
+    if (user.must_change_password) return json(res, 403, { error: 'Choose a new password to continue.', mustChangePassword: true });
     if (path === '/api/auth/delete' && req.method === 'POST') {
       const b = await body(req);
       const check = await signIn(db, { username: user.username, password: b.password }, now);
@@ -127,18 +184,64 @@ export function createApp(opts: ServerOptions = {}) {
       const { action } = (await body(req)) as { action?: Action };
       if (!action || typeof action !== 'object' || !ALLOWED.has(action.type)) return json(res, 400, { error: 'Unknown action' });
       const out = await serial(user.id, () => {
-        const s = loadState(user.id, Date.now());
-        const r = applyAction(s, action, { bank, missions: MISSIONS, now: Date.now() });
-        if (r.state !== s) db.putState(user.id, JSON.stringify(r.state), Date.now());
+        const t = Date.now();
+        const s = loadState(user.id, t);
+        const before = { unlocks: s.unlocks.length, completed: s.completedMissions.length };
+        // Graded against the release the mission run started with (see content.ctxFor).
+        const r = applyAction(s, action, content.ctxFor(s, action as { type: string; runId?: string }, t));
+        if (r.state !== s) db.putState(user.id, JSON.stringify(r.state), t);
+        logActionEvents(user.id, user.is_test === 1, action, r.state, r.result, before, t);
         return { state: r.state, result: r.result };
       });
       return json(res, 200, out);
+    }
+    // Journey analytics from the game: screens entered and asset problems. Missions are logged above.
+    if (path === '/api/journey/event' && req.method === 'POST') {
+      if (!actionLimit.allow(`ev:${user.id}`, now)) return json(res, 429, { error: 'Slow down a little.' });
+      const b = await body(req);
+      const kind = String(b.kind ?? '');
+      if (!['city_enter', 'mission_view', 'asset_error', 'step_view'].includes(kind)) return json(res, 400, { error: 'Unknown event' });
+      if (!user.is_test && user.role === 'player') {
+        content.db.prepare('INSERT INTO events(at, user_id, kind, city, mission_id, release, device, lang, step, meta) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          .run(now, user.id, kind, clip(b.city, 20), clip(b.missionId, 80), content.live.id, clip(b.device, 10), clip(b.lang, 5), clip(b.step, 40), JSON.stringify({ detail: clip(b.detail, 300) }));
+      }
+      return json(res, 200, { ok: true });
+    }
+    // "Report an issue" from inside a mission. Captures exactly what the student saw.
+    if (path === '/api/journey/report' && req.method === 'POST') {
+      if (!actionLimit.allow(`rep:${user.id}`, now)) return json(res, 429, { error: 'Slow down a little.' });
+      const b = await body(req);
+      const kind = String(b.kind ?? '');
+      if (!['wrong-answer', 'unclear-explanation', 'translation', 'broken-diagram', 'broken-3d', 'other'].includes(kind)) return json(res, 400, { error: 'Choose what kind of problem it is.' });
+      const s = loadState(user.id, now);
+      const run = typeof b.runId === 'string' ? s.runs[b.runId] : undefined;
+      const qid = clip(b.questionId, 120);
+      const release = run?.release ?? content.live.id;
+      let version: number | null = null;
+      if (qid) { try { version = content.snapshotOf(release).q[qid] ?? null; } catch { version = null; } }
+      const groupKey = `${kind}|${qid || clip(b.missionId, 80) || 'general'}|${version ?? ''}`;
+      const r = content.db.prepare(`INSERT INTO reports(at, user_id, kind, message, question_id, question_version, mission_id, run_id, step_id, step_index, city, lang, device, release, group_key)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(now, user.id, kind, clip(b.message, 1000), qid || null, version, run?.missionId ?? (clip(b.missionId, 80) || null), run?.id ?? null, clip(b.stepId, 80) || null,
+        run ? run.stepIndex : null, run?.city ?? s.location.city, s.language, clip(b.device, 10), release, groupKey);
+      return json(res, 200, { ok: true, id: Number(r.lastInsertRowid) });
     }
     return json(res, 404, { error: 'Not found' });
   }
 
   async function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
     let rel = decodeURIComponent(path);
+    // Uploaded question pictures (persistent disk).
+    if (rel.startsWith('/media/')) {
+      const name = rel.slice(7);
+      if (!/^[a-f0-9]{8,40}\.(png|jpg|gif|webp|svg)$/.test(name)) { res.writeHead(404, headers()).end('Not found'); return; }
+      try {
+        const data = await readFile(join(mediaDir, name));
+        res.writeHead(200, headers({ 'content-type': TYPES[extname(name)] ?? 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable', ...(name.endsWith('.svg') ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}) }));
+        res.end(req.method === 'HEAD' ? undefined : data);
+      } catch { res.writeHead(404, headers()).end('Not found'); }
+      return;
+    }
+    if (rel === '/admin') rel = '/admin/';
     if (rel.endsWith('/')) rel += 'index.html';
     let file = normalize(join(staticDir, rel));
     if (!file.startsWith(staticDir)) { res.writeHead(403).end(); return; }
@@ -146,7 +249,7 @@ export function createApp(opts: ServerOptions = {}) {
       if (!(await stat(file)).isFile()) throw new Error('dir');
     } catch {
       if (extname(rel)) { res.writeHead(404, headers()).end('Not found'); return; }
-      file = join(staticDir, 'index.html');
+      file = join(staticDir, rel.startsWith('/admin/') ? 'admin/index.html' : 'index.html');
     }
     const data = await readFile(file);
     const isHtml = file.endsWith('.html');
@@ -154,6 +257,8 @@ export function createApp(opts: ServerOptions = {}) {
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'cache-control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
       ...(isHtml ? { 'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'" } : {}),
+      // Question pictures come from other systems: an SVG opened on its own can never run script here.
+      ...(file.endsWith('.svg') ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
     }));
     res.end(req.method === 'HEAD' ? undefined : data);
   }
@@ -169,7 +274,7 @@ export function createApp(opts: ServerOptions = {}) {
       if (status === 500) console.error(e);
     }
   });
-  return { server, db };
+  return { server, db, content, setupCode: () => setupCode };
 }
 
 const isMain = process.argv[1] && /server(\.ts|\.mjs)$/.test(process.argv[1]);

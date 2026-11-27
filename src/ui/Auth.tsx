@@ -74,3 +74,34 @@ export function AuthScreen({ onDone }: { onDone: (u: User) => void }) {
     </div>
   );
 }
+
+/** After staff issue a temporary password, the student chooses a new one before playing. */
+export function ChangePassword({ user, onDone }: { user: User; onDone: (u: User) => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [err, setErr] = useState<{ text: string; field?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: { preventDefault(): void }) => {
+    e.preventDefault();
+    if (next !== again) { setErr({ text: 'The two new passwords don’t match.', field: 'again' }); return; }
+    setBusy(true);
+    const r = await auth.changePassword(current, next);
+    setBusy(false);
+    if (!r.ok) { setErr({ text: r.error, field: r.field }); return; }
+    onDone(r.user);
+  };
+  return (
+    <div className="auth">
+      <form className="auth-card" onSubmit={submit}>
+        <h1>Ilm <span>1600</span></h1>
+        <p className="tag">Hi {user.displayName}! Choose a new password to continue. Your progress is safe.</p>
+        <label>Temporary password<input type="password" name="current" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />{err?.field === 'current' && <span className="error" role="alert">{err.text}</span>}</label>
+        <label>New password<input type="password" name="next" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />{err?.field === 'next' && <span className="error" role="alert">{err.text}</span>}</label>
+        <label>New password again<input type="password" name="again" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required />{err?.field === 'again' && <span className="error" role="alert">{err.text}</span>}</label>
+        {err && !err.field && <p className="error" role="alert">{err.text}</p>}
+        <button className="btn primary big" disabled={busy || !current || !next}>{busy ? 'Please wait…' : 'Save and continue'}</button>
+      </form>
+    </div>
+  );
+}

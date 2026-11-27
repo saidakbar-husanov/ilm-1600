@@ -43,6 +43,20 @@ function transferSteps(d: PlayerState, ctx: GameContext, section?: Section): Ste
   return out.slice(0, 1);
 }
 
+/** Rule-based mission pools: which practice questions a mission may draw from. */
+export function poolMatch(m: MissionDef, q: Question): boolean {
+  if (q.pool !== 'practice') return false;
+  const p = m.pool;
+  if (p?.questionIds?.length) return p.questionIds.includes(q.id);
+  const section = m.focus?.section ?? (m.section === 'math' || m.section === 'rw' ? m.section : undefined);
+  if (section && q.section !== section) return false;
+  const doms = p?.domains?.length ? p.domains : m.focus?.domains;
+  if (doms?.length && !doms.includes(q.domain)) return false;
+  if (p?.skills?.length && !p.skills.some((s) => s.toLowerCase() === q.skill.toLowerCase())) return false;
+  if (p?.difficulties?.length && !p.difficulties.includes(q.difficulty)) return false;
+  return true;
+}
+
 export function buildMissionSteps(
   def: MissionDef, d: PlayerState, ctx: GameContext, rand: () => number,
   options?: { section?: Section; domains?: Domain[] },
@@ -50,7 +64,9 @@ export function buildMissionSteps(
   if (def.steps) return { steps: def.steps, practiceOnly: false };
   const section = options?.section ?? def.focus?.section;
   const domains = options?.domains ?? def.focus?.domains;
-  const inFocus = (q: Question) => (!section || q.section === section) && (!domains || domains.includes(q.domain));
+  const inFocus = def.pool
+    ? (q: Question) => poolMatch(def, q) && (!options?.section || q.section === options.section) && (!options?.domains || options.domains.includes(q.domain))
+    : (q: Question) => (!section || q.section === section) && (!domains || domains.includes(q.domain));
   const cityPref = (q: Question) => (q.city === def.city ? 1 : 0);
   const review: StepDef = { kind: 'review', id: 'review' };
 
@@ -110,7 +126,8 @@ export function buildMissionSteps(
         boss: { n: 8, sections: [['math', 4], ['rw', 4]] },
         timed: { n: 5 },
       };
-      const spec = counts[def.kind] ?? { n: 5 };
+      const base = counts[def.kind] ?? { n: 5 };
+      const spec = def.pool?.count ? { n: Math.max(1, Math.min(30, def.pool.count)) } : base;
       const prefer = (q: Question) =>
         cityPref(q) +
         (def.kind === 'boss' ? DIFF_ORDER[q.difficulty] * 0.6 : 0) +

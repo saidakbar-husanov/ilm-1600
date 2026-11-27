@@ -1,5 +1,5 @@
 // Ilm 1600 build
-//   node build.mjs            → dist/ilm1600 (game for the server: no answer keys) + dist/server.mjs
+//   node build.mjs            → dist/ilm1600 (game + /admin panel for the server: no answer keys) + dist/server.mjs
 //   node build.mjs --demo     → dist/demo (standalone demo, saves on the device)
 //   node build.mjs --single   → dist/single/index.html (one self-contained demo file)
 //   node build.mjs --serve    → dev server for the demo at http://localhost:5173/
@@ -52,6 +52,10 @@ if (single) {
   copyFileSync('index.html', `${out}/index.html`);
   copyPublic();
   if (!demo) {
+    // Admin panel (/admin). Like the game, it ships no answer keys: staff data comes from the admin API after sign-in.
+    mkdirSync(`${out}/admin/assets`, { recursive: true });
+    await esbuild.build({ ...common, entryPoints: { admin: 'src/admin/main.tsx' }, format: 'esm', splitting: true, outdir: `${out}/admin/assets`, chunkNames: 'chunks/[name]-[hash]' });
+    copyFileSync('admin.html', `${out}/admin/index.html`);
     await esbuild.build({ entryPoints: ['server/server.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile: 'dist/server.mjs', loader: { '.json': 'json' }, logLevel: 'info', legalComments: 'none', banner: { js: '// Ilm 1600 server — run: node dist/server.mjs' } });
   }
   console.log(`built ${out}/`);

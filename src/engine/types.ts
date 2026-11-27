@@ -122,11 +122,21 @@ export interface MissionDef {
   schedulesTransfer?: { qid: string; skill: string };
   /** Generated missions: which pool to draw from. */
   focus?: { section?: Section; domains?: Domain[] };
+  /** Missions that must be completed first (ids). */
+  prerequisites?: string[];
+  /** What the student should be able to do afterwards (shown to staff and on the mission card). */
+  objective?: string;
+  /** Rule-based question pool (admin-built missions): hand-picked ids, or filters plus a count. */
+  pool?: { questionIds?: string[]; domains?: Domain[]; skills?: string[]; difficulties?: Difficulty[]; count?: number };
+  /** Extra XP on completion, on top of per-question XP. */
+  rewardXp?: number;
 }
 
 export interface MissionRun {
   id: string;
   missionId: string;
+  /** The content release this run started with; it is graded against that release until it ends. */
+  release?: number;
   kind: MissionKind;
   city: CityId;
   title: string;

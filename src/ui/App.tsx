@@ -10,14 +10,14 @@ import { newId } from '../engine/rules';
 import type { CityId, Section } from '../engine/types';
 import { webgl2Available } from '../gfx/renderer';
 import type { Interactable, WorldNpc } from '../gfx/world';
-import { AuthScreen } from './Auth';
+import { AuthScreen, ChangePassword } from './Auth';
 import { CharacterSelect } from './CharacterSelect';
 import { Icon, Toasts, toast, useReducedMotion } from './common';
 import { DevPreview } from './DevPreview';
 import { useDeviceMode } from './device';
 import { MissionRunner } from './MissionRunner';
 import { Hud, Intro, LandmarkCard, MapSheet, MeSheet, MissionsSheet, TodaySheet, WordsSheet } from './Panels';
-import { auth, createAccountStore, createDeviceStore, JourneyStore, serverAvailable, useJourney, type User } from './store';
+import { auth, createAccountStore, createDeviceStore, JourneyStore, serverAvailable, trackEvent, useJourney, type User } from './store';
 import { TrialScreen } from './Trial';
 import { WorldView, type WorldHandle } from './WorldView';
 
@@ -27,12 +27,13 @@ const MODE: 'server' | 'demo' = typeof __ILM_MODE__ === 'undefined' ? 'demo' : _
 
 export function App() {
   const [hash, setHash] = useState(() => location.hash);
-  const [phase, setPhase] = useState<'boot' | 'auth' | 'game' | 'error' | 'offline'>('boot');
+  const [phase, setPhase] = useState<'boot' | 'auth' | 'game' | 'error' | 'offline' | 'password'>('boot');
   const [store, setStore] = useState<JourneyStore | null>(null);
   const [user, setUser] = useState<User | null>(null);
   useEffect(() => { const on = () => setHash(location.hash); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
   const dev = hash === '#dev';
   const enter = useCallback(async (u: User) => {
+    if (u.mustChangePassword) { setUser(u); setPhase('password'); return; }
     try {
       const s = await createAccountStore();
       s.onSignedOut = () => { setStore(null); setUser(null); setPhase('auth'); };
@@ -56,6 +57,7 @@ export function App() {
   if (dev) return <DevPreview />;
   if (phase === 'boot') return <div className="boot" role="status">Ilm 1600</div>;
   if (phase === 'auth') return <AuthScreen onDone={enter} />;
+  if (phase === 'password' && user) return <ChangePassword user={user} onDone={enter} />;
   if (phase === 'offline') return <div className="boot"><p>Can’t reach the Ilm 1600 server. Check your connection and try again.</p><button className="btn primary" onClick={() => setPhase('boot')}>Try again</button></div>;
   if (phase === 'error' || !store) return <div className="boot"><p>Could not load your journey.</p><button className="btn" onClick={() => setPhase('boot')}>Try again</button></div>;
   return <Game store={store} user={user} onSignOut={async () => { await auth.signOut(); setStore(null); setUser(null); setPhase('auth'); }} />;
@@ -113,6 +115,10 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const npcs = useMemo(() => cityNpcs(city, student.id), [city, student.id]);
   const activeRun = state.activeRunId ? state.runs[state.activeRunId] : undefined;
   const worldMode = !lite;
+
+  // Journey analytics (account mode only; the server ignores test accounts).
+  useEffect(() => { if (store.mode === 'account') trackEvent({ kind: 'city_enter', city, device, lang }); }, [city]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (store.mode === 'account' && glFailed) trackEvent({ kind: 'asset_error', city, device, lang, detail: '3D unavailable; switched to the light map' }); }, [glFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Missions started elsewhere (developer preview) open the runner too.
   const lastRun = useRef(state.activeRunId);
@@ -200,6 +206,12 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const showRunner = runOpen && activeRun && !trialId;
   const finishedRun = runOpen && !activeRun ? Object.values(state.runs).sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))[0] : undefined;
   const runnerRun = showRunner ? activeRun : finishedRun?.completedAt && Date.now() - finishedRun.completedAt < 3600_000 ? finishedRun : undefined;
+  const viewKey = runnerRun && !runnerRun.completedAt ? `${runnerRun.id}:${runnerRun.stepIndex}` : '';
+  useEffect(() => {
+    if (store.mode !== 'account' || !runnerRun || runnerRun.completedAt) return;
+    const step = runnerRun.steps[runnerRun.stepIndex];
+    trackEvent({ kind: runnerRun.stepIndex === 0 ? 'mission_view' : 'step_view', city: runnerRun.city, missionId: runnerRun.missionId, step: step ? `${runnerRun.stepIndex + 1}:${step.kind}` : undefined, device, lang });
+  }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveNote = store.mode === 'device' ? (store.status === 'unavailable' ? 'Demo — saving is unavailable in this browser' : 'Demo — saved on this device only') : store.mode === 'account' ? (store.status === 'offline' ? 'Offline — retrying' : `Saved to ${user?.displayName ?? 'your'} account`) : 'Developer preview · not saved';
   const firstVisit = !state.onboarding.seenIntro;
   const spawnLandmark = firstVisit ? signatureLandmark(city) : state.location.city === city && state.location.landmark ? state.location.landmark : CITY_BY_ID.get(city)!.hub;

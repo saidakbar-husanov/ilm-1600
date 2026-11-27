@@ -3,6 +3,7 @@ import { TRIAL_SIZE } from './game';
 import { parseNumeric } from './rules';
 import type { ChoiceId, Domain, Figure, Question, Section } from './types';
 import { DOMAINS_BY_SECTION } from './types';
+import { convertFnf, isFnfExport } from './fnf-convert';
 
 /**
  * Import format "ilm1600-question-import@1". The importer is lenient about labels
@@ -63,10 +64,18 @@ function contentKey(q: Question): string {
 
 export function validateImport(
   input: unknown,
-  opts: { existing?: Question[]; figureExists?: (src: string) => boolean } = {},
+  opts: { existing?: Question[]; figureExists?: (src: string) => boolean; trialPerDomain?: number } = {},
 ): { questions: Question[]; report: ImportReport } {
   const issues: ImportIssue[] = [];
   const add = (id: string, level: ImportIssue['level'], code: string, message: string) => issues.push({ id, level, code, message });
+  // The F&F SAT admin export (or bare F&F rows) is converted first, then checked like any other file.
+  let preSkipped = 0;
+  if (isFnfExport(input)) {
+    const c = convertFnf(input, { trialPerDomain: opts.trialPerDomain });
+    for (const n of c.notes) add(n.id, n.level, n.code, n.message);
+    preSkipped = c.skipped;
+    input = { format: IMPORT_FORMAT, questions: c.items };
+  }
   const list: unknown[] = Array.isArray(input) ? input : Array.isArray((input as Raw)?.questions) ? ((input as Raw).questions as unknown[]) : [];
   const fmt = !Array.isArray(input) ? str((input as Raw)?.format) : '';
   if (!list.length) add('(file)', 'error', 'empty', 'No questions found. Expected { "format": "ilm1600-question-import@1", "questions": [...] }.');
@@ -156,7 +165,7 @@ export function validateImport(
     out.push(q);
   });
 
-  return { questions: out, report: summarize(out.concat(opts.existing ?? []), list.length, out.length, rejected, issues, duplicates) };
+  return { questions: out, report: summarize(out.concat(opts.existing ?? []), list.length + preSkipped, out.length, rejected + preSkipped, issues, duplicates) };
 }
 
 export function summarize(all: Question[], received: number, accepted: number, rejected: number, issues: ImportIssue[], duplicates: ImportReport['duplicates']): ImportReport {

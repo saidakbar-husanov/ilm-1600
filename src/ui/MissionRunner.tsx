@@ -1,3 +1,4 @@
+import { ReportIssue } from './ReportIssue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { activePack } from '../content/mentors';
 import { t } from '../content/i18n';
@@ -122,6 +123,7 @@ export function MissionRunner({ store, state, runId, lang, reduced, lite, onClos
           <h2>{run.title}</h2>
         </div>
         {timed}
+        {store.mode === 'account' && <ReportIssue run={run} />}
         <button className="icon-btn" onClick={onClose} aria-label="Close mission (progress is saved)"><Icon name="close" /></button>
       </header>
       <ol className="dots" aria-label="Mission steps">

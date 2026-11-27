@@ -16,6 +16,8 @@ export interface GameContext {
   bank: QuestionBank;
   missions: MissionDef[];
   now: number;
+  /** Active content release (server); recorded on new mission runs. */
+  release?: number;
 }
 
 export const TRIAL_SIZE = 20;
@@ -246,6 +248,11 @@ function startMission(d: PlayerState, a: Extract<Action, { type: 'startMission' 
   }
   const def = ctx.missions.find((m) => m.id === a.missionId);
   if (!def) return fail('Unknown mission');
+  const missing = (def.prerequisites ?? []).filter((p) => !d.completedMissions.includes(p));
+  if (missing.length) {
+    const names = missing.map((p) => ctx.missions.find((m) => m.id === p)?.title ?? p);
+    return fail(`Finish ${names.map((n) => `“${n}”`).join(' and ')} first.`);
+  }
   if (d.activeRunId && d.runs[d.activeRunId] && !d.runs[d.activeRunId].completedAt) {
     d.runs[d.activeRunId].abandonedAt = ctx.now;
   }
@@ -268,6 +275,7 @@ function startMission(d: PlayerState, a: Extract<Action, { type: 'startMission' 
     reviewed: [],
     practiceOnly: replay || built.practiceOnly,
     timedSeconds: def.timedSeconds,
+    ...(ctx.release ? { release: ctx.release } : {}),
   };
   d.runs[run.id] = run;
   d.activeRunId = run.id;

@@ -6,10 +6,14 @@ import type { Db, UserRow } from './db';
 export const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
-export interface PublicUser { id: string; username: string; displayName: string; email: string | null; createdAt: number }
-export const publicUser = (u: UserRow): PublicUser => ({ id: u.id, username: u.username, displayName: u.display_name, email: u.email, createdAt: u.created_at });
+export interface PublicUser { id: string; username: string; displayName: string; email: string | null; createdAt: number; mustChangePassword?: boolean; role?: string }
+export const publicUser = (u: UserRow): PublicUser => ({
+  id: u.id, username: u.username, displayName: u.display_name, email: u.email, createdAt: u.created_at,
+  ...(u.must_change_password ? { mustChangePassword: true } : {}),
+  ...(u.role && u.role !== 'player' ? { role: u.role } : {}),
+});
 
-function hashPassword(password: string, salt: string): Promise<string> {
+export function hashPassword(password: string, salt: string): Promise<string> {
   return new Promise((resolve, reject) => scrypt(password.normalize('NFKC'), salt, 64, SCRYPT, (err, key) => (err ? reject(err) : resolve(key.toString('hex')))));
 }
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -38,7 +42,7 @@ export async function signUp(db: Db, b: { username: string; password: string; di
   if (db.userByName(username)) return { ok: false, status: 409, field: 'username', error: 'That username is taken.' };
   if (email && db.userByEmail(email)) return { ok: false, status: 409, field: 'email', error: 'An account with that email already exists.' };
   const salt = randomBytes(16).toString('hex');
-  const user: UserRow = { id: `u_${randomUUID()}`, username, display_name: b.displayName.trim(), email, pass_hash: await hashPassword(b.password, salt), pass_salt: salt, created_at: now, last_login: now };
+  const user: UserRow = { id: `u_${randomUUID()}`, username, display_name: b.displayName.trim(), email, pass_hash: await hashPassword(b.password, salt), pass_salt: salt, created_at: now, last_login: now, role: 'player', status: 'active', must_change_password: 0, temp_expires: null, is_test: 0 };
   try {
     db.createUser(user);
   } catch {
@@ -57,6 +61,8 @@ export async function signIn(db: Db, b: { username?: unknown; password?: unknown
   if (!user || !timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.pass_hash, 'hex'))) {
     return { ok: false, status: 401, error: 'Wrong username or password.' };
   }
+  if (user.status === 'suspended') return { ok: false, status: 403, error: 'This account is suspended. Ask your teacher or the Ilm 1600 team.' };
+  if (user.must_change_password && user.temp_expires && user.temp_expires < now) return { ok: false, status: 403, error: 'This temporary password has expired. Ask staff for a new one.' };
   db.touchLogin(user.id, now);
   return { ok: true, user: publicUser(user), token: newSession(db, user.id, now) };
 }
@@ -71,7 +77,8 @@ export function userForToken(db: Db, token: string | undefined, now: number): Us
   if (!token || token.length < 20 || token.length > 100) return undefined;
   const s = db.session(sha256(token));
   if (!s || s.expires_at < now) return undefined;
-  return db.userById(s.user_id);
+  const u = db.userById(s.user_id);
+  return u && u.status !== 'suspended' ? u : undefined;
 }
 
 /** Simple fixed-window rate limiter (per process). */
@@ -86,4 +93,27 @@ export class RateLimiter {
     return h.n <= this.max;
   }
   reset(key: string) { this.hits.delete(key); }
+}
+
+
+/** Sets a new password. `temporary` makes it single-use: it expires and must be changed at next sign-in. */
+export async function setPassword(db: Db, userId: string, password: string, opts: { temporary?: boolean; ttlMs?: number; now: number }) {
+  const salt = randomBytes(16).toString('hex');
+  db.setPassword(userId, await hashPassword(password, salt), salt, !!opts.temporary, opts.temporary ? opts.now + (opts.ttlMs ?? 24 * 3600 * 1000) : null);
+  db.dropSessions(userId);
+}
+
+/** Password rules shared by sign-up, password change and staff setup. */
+export function passwordProblem(password: unknown, username?: string): string | null {
+  if (typeof password !== 'string' || password.length < 8) return 'Use at least 8 characters.';
+  if (password.length > 128) return 'Use at most 128 characters.';
+  if (username && password.toLowerCase() === username.toLowerCase()) return 'The password can’t be the same as the username.';
+  return null;
+}
+
+/** A readable one-time password, e.g. "tulip-river-4821". */
+export function temporaryPassword(): string {
+  const words = ['apple', 'river', 'tulip', 'cedar', 'falcon', 'amber', 'silk', 'harbor', 'meadow', 'comet', 'lotus', 'orbit', 'pine', 'saffron', 'willow', 'zephyr'];
+  const b = randomBytes(4);
+  return `${words[b[0] % words.length]}-${words[b[1] % words.length]}-${1000 + (b.readUInt16BE(2) % 9000)}`;
 }

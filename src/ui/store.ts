@@ -3,6 +3,7 @@ import { buildBank } from '../content/bank';
 import { MISSIONS } from '../content/cities';
 import { applyAction, createInitialState, normalizeState, type Action, type ActionResult, type GameContext } from '../engine/game';
 import { newId } from '../engine/rules';
+import type { MissionDef } from '../engine/types';
 import type { PlayerState, PublicQuestion, Question } from '../engine/types';
 import { toPublic } from '../engine/types';
 
@@ -29,7 +30,7 @@ export function publicQuestion(id: string): PublicQuestion | undefined {
 // ---------------------------------------------------------------------------
 // Accounts
 
-export interface User { id: string; username: string; displayName: string; email: string | null; createdAt: number }
+export interface User { id: string; username: string; displayName: string; email: string | null; createdAt: number; mustChangePassword?: boolean; role?: string }
 type AuthReply = { ok: true; user: User } | { ok: false; error: string; field?: string };
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -55,7 +56,22 @@ export async function serverAvailable(): Promise<boolean> {
   }
 }
 
+/** Student reports and journey events (account mode only; previews and demos never send them). */
+export async function report(b: Record<string, unknown>): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const r = await call('/journey/report', { method: 'POST', body: JSON.stringify(b) });
+    if (r.ok) return { ok: true };
+    return { ok: false, error: ((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'Could not send the report.' };
+  } catch { return { ok: false, error: 'You seem to be offline. Try again in a moment.' }; }
+}
+export function trackEvent(b: { kind: 'city_enter' | 'mission_view' | 'asset_error' | 'step_view'; city?: string; missionId?: string; step?: string; device?: string; lang?: string; detail?: string }) {
+  call('/journey/event', { method: 'POST', body: JSON.stringify(b) }).catch(() => undefined);
+}
+
 export const auth = {
+  async changePassword(current: string, next: string): Promise<AuthReply> {
+    return reply(await call('/auth/password', { method: 'POST', body: JSON.stringify({ current, next }) }));
+  },
   async me(): Promise<User | null> {
     try {
       const r = await call('/auth/me');
@@ -96,12 +112,14 @@ export class JourneyStore {
   private queue: Promise<unknown> = Promise.resolve();
   onSignedOut?: () => void;
 
+  /** Admin previews run draft missions on an isolated test player: nothing reaches the server. */
+  public missionsOverride?: MissionDef[];
   constructor(public mode: StoreMode, initial: PlayerState, private extra: Question[] = []) {
     this.state = initial;
   }
 
   ctx(): GameContext {
-    return { bank: this.extra.length ? buildBank(this.extra) : bank, missions: MISSIONS, now: Date.now() };
+    return { bank: this.extra.length ? buildBank(this.extra) : bank, missions: this.missionsOverride ?? MISSIONS, now: Date.now() };
   }
 
   getState = () => this.state;
@@ -168,12 +186,18 @@ export class JourneyStore {
 
 /** Signed-in student: progress lives in the server database, scored server-side. */
 export async function createAccountStore(): Promise<JourneyStore> {
-  const mod = (await import('../content/bank')) as { loadPublicBank?: (base: string) => Promise<void> };
+  const mod = (await import('../content/bank')) as { loadPublicBank?: (base: string) => Promise<void>; pinRelease?: (base: string, release: number, qids: string[]) => Promise<void> };
   if (mod.loadPublicBank) await mod.loadPublicBank(API);
   const r = await call('/journey/state');
-  if (!r.ok) throw new Error(r.status === 401 ? 'signed-out' : 'state');
+  if (!r.ok) throw new Error(r.status === 401 ? 'signed-out' : r.status === 403 ? 'password' : 'state');
   const s = normalizeState(await r.json(), Date.now());
   if (!s) throw new Error('state');
+  // An unfinished mission keeps the content version it started with.
+  const run = s.activeRunId ? s.runs[s.activeRunId] : undefined;
+  const { liveRelease } = await import('../content/live');
+  if (run?.release && run.release !== liveRelease() && mod.pinRelease) {
+    await mod.pinRelease(API, run.release, run.steps.filter((x) => x.kind === 'question').map((x) => (x as { qid: string }).qid)).catch(() => undefined);
+  }
   return new JourneyStore('account', s);
 }
 

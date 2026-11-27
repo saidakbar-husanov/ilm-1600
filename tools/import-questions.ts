@@ -1,9 +1,11 @@
 // Validate a question-bank export and merge it into the game.
-//   npm run import -- path/to/export.json [--figures path/to/figures] [--dry-run] [--report report.json]
+//   npm run import -- path/to/export.json [--figures path/to/figures] [--dry-run] [--report report.json] [--trial-per-domain N]
+// Also reads the F&F SAT admin export (fnf-sat-bank-export@1) directly.
 // Writes src/content/imported-bank.json (accepted items only) and prints a report:
 // counts by section/domain/difficulty, duplicates, broken figures, missing answers,
 // incomplete explanations, and exactly how many items are still missing for the
 // 2,000-per-section journey and the trial reserve.
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { MATH_PRACTICE } from '../src/content/questions-math';
@@ -15,15 +17,17 @@ import type { Question } from '../src/engine/types';
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith('--'));
 const flag = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
-if (!file) { console.error('Usage: npm run import -- <export.json> [--figures dir] [--dry-run] [--report out.json] [--replace-starter]'); process.exit(2); }
+if (!file) { console.error('Usage: npm run import -- <export.json> [--figures dir] [--dry-run] [--report out.json] [--replace-starter] [--trial-per-domain N]'); process.exit(2); }
 
 const figures = flag('--figures');
 const replaceStarter = args.includes('--replace-starter');
 const starter: Question[] = replaceStarter ? [] : [...MATH_PRACTICE, ...RW_PRACTICE, ...TRIAL_QUESTIONS];
 const input = JSON.parse(readFileSync(file, 'utf8'));
+const trialPerDomain = Number(flag('--trial-per-domain') ?? 0) || 0;
 const { questions, report } = validateImport(input, {
   existing: starter,
   figureExists: figures ? (src) => existsSync(join(figures, src)) : undefined,
+  trialPerDomain,
 });
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
@@ -62,4 +66,24 @@ if (!args.includes('--dry-run')) {
     copied++;
   }
   if (copied) console.log(`Copied ${copied} figure file(s) into public/ (served at the same paths).`);
+  // Pictures embedded in the file (the F&F export embeds them) become files too,
+  // so the question bank stays small and the server sends each picture once.
+  const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+  let saved = 0;
+  for (const q of questions) {
+    const m = q.figure?.kind === 'image' ? /^data:(image\/[a-z0-9.+-]+)(;base64)?,(.*)$/is.exec(q.figure.src) : null;
+    if (!m || q.figure?.kind !== 'image') continue;
+    const ext = EXT[m[1].toLowerCase()];
+    if (!ext) { console.log(`  ! ${q.id}: picture type ${m[1]} is not supported; kept inline.`); continue; }
+    const bytes = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]), 'utf8');
+    const name = `figures/imported/${createHash('sha1').update(bytes).digest('hex').slice(0, 16)}.${ext}`;
+    mkdirSync(join('public', 'figures', 'imported'), { recursive: true });
+    if (!existsSync(join('public', name))) writeFileSync(join('public', name), bytes);
+    q.figure.src = name;
+    saved++;
+  }
+  if (saved) {
+    writeFileSync('src/content/imported-bank.json', JSON.stringify(questions, null, 1));
+    console.log(`Saved ${saved} embedded picture(s) into public/figures/imported/.`);
+  }
 }
