@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { OrbitRig, type CamPose } from '../gfx/camera';
 import { Mesher } from '../gfx/geometry';
+import { bayterek } from '../gfx/cities/shared';
 import { Kit } from '../gfx/kit';
 import { hexLin, type V3 } from '../gfx/math3d';
 import { makeEnv, Node, Renderer, webgl2Available, type Environment, type GpuMesh, type Material } from '../gfx/renderer';
@@ -100,9 +101,8 @@ export function TowerTrig({ c, id, lite }: { c: StepCtx; id: string; lite: boole
     const k = new Kit(r, 'high');
     k.ground(900, 'steppe');
     k.b('paving').setColor('#ffffff').plane(0, 0.05, 0, 260, 40, 12);
-    const w = k.b('base').setColor('#f4f2ec');
-    for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; w.tube([[Math.cos(a) * 9, 0, Math.sin(a) * 9], [Math.cos(a) * 4, 40, Math.sin(a) * 4], [Math.cos(a) * 3, 70, Math.sin(a) * 3], [Math.cos(a) * 9, 90, Math.sin(a) * 9]], 0.7, 6); }
-    k.b('gold').setColor('#ffffff').sphere(0, 94, 0, 11, 24);
+    // Same tower as the city scene; its top is the problem's h = 105 m.
+    bayterek(k, true);
     const statics = k.bake();
     const root = new Node();
     const sight = segmentNode(r, unlit('#f2a516'), 0.5);

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { type PlacePhoto } from '../content/photos';
+import { PhotoCredits, PhotoThumb, PhotoViewer } from './Photos';
 import { CITIES, CITY_BY_ID, MISSIONS } from '../content/cities';
 import { DOMAIN_LABEL, LANG_LABEL, skillLabel, t, tt } from '../content/i18n';
 import { activePack } from '../content/mentors';
@@ -7,6 +9,7 @@ import type { GameContext } from '../engine/game';
 import { trialGate } from '../engine/game';
 import { CITY_BANDS, isCityUnlocked, nextGoal, overallLevel, REQUIRED_DAYS, sectionStatus } from '../engine/levels';
 import { previewMission, type MissionPreview } from '../engine/missions';
+import { currentRules } from '../engine/config';
 import { buildDailyRoute, type RouteStop } from '../engine/routes';
 import type { CityId, Lang, MissionDef, PlayerState, Section, VocabMode } from '../engine/types';
 import { Bi, Icon, MentorFace, Sheet } from './common';
@@ -81,14 +84,17 @@ export function MissionCard({ p, onStart, compact }: { p: MissionPreview; onStar
 export function LandmarkCard({ state, ctx, cityId, landmarkId, npc, onStart, onClose, onTravel }: { state: PlayerState; ctx: GameContext; cityId: CityId; landmarkId: string; npc?: { name: string; line: string } | null; onStart: Start; onClose: () => void; onTravel: (lm: string) => void }) {
   const city = CITY_BY_ID.get(cityId)!;
   const lm = city.landmarks.find((l) => l.id === landmarkId);
+  const [photos, setPhotos] = useState<PlacePhoto[] | null>(null);
   if (!lm) return null;
   // The Map offers a taxi anywhere; the card lists stations once Tashkent's metro is open.
   const metroOpen = cityId === 'tashkent' && state.unlocks.includes('tashkent-metro');
   const metroLabel = 'Metro · tap a station to travel';
   return (
     <section className="lm-card" aria-label={lm.name}>
+      {photos && <PhotoViewer photos={photos} onClose={() => setPhotos(null)} />}
       <header>
         <div><h3>{lm.name}</h3><p className="fine">{lm.blurb}</p></div>
+        <PhotoThumb city={cityId} landmark={lm.id} onOpen={setPhotos} />
         <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
       </header>
       {npc && <div className="bubble-row"><div className="bubble"><strong>{npc.name}:</strong> {npc.line}</div></div>}
@@ -271,9 +277,9 @@ export function TrialGates({ state, compact, onStartTrial }: { state: PlayerStat
             {g.passed ? <p className="ok-note">Passed — {s === 'math' ? 'Math' : 'English'} Level 800.</p> : (
               <ul>
                 <li className={g.days >= REQUIRED_DAYS ? 'met' : ''}>Active days: {g.days} / {REQUIRED_DAYS}</li>
-                <li className={g.needDistinct === 0 ? 'met' : ''}>Distinct correct: {g.distinct.toLocaleString('en')} / 2,000</li>
+                <li className={g.needDistinct === 0 ? 'met' : ''}>Distinct correct: {g.distinct.toLocaleString('en')} / {currentRules().requiredDistinct.toLocaleString('en')}</li>
                 {g.remediation && <li className={g.remediation.progress >= g.remediation.required ? 'met' : ''}>Targeted practice: {g.remediation.progress} / {g.remediation.required} in {g.remediation.domains.map((d) => DOMAIN_LABEL[d]).join(', ')}</li>}
-                <li>20 fresh questions, all four domains, pass at 80% (16/20)</li>
+                <li>{currentRules().trialSize} fresh questions, all four domains, pass at {Math.round(currentRules().trialPass * 100)}% ({Math.ceil(currentRules().trialPass * currentRules().trialSize - 1e-9)}/{currentRules().trialSize})</li>
               </ul>
             )}
             {!g.passed && onStartTrial && <button className="btn" disabled={!g.unlocked} onClick={() => onStartTrial(s)}>{g.unlocked ? 'Start trial' : g.needDays || g.needDistinct ? `Locked: ${g.reasons[0]}` : 'Locked: finish targeted practice first'}</button>}
@@ -307,8 +313,8 @@ export function MeSheet({ state, store, user, onSignOut, onChangeCharacter, onCl
               <div key={s.section} className="sec-card">
                 <h3>{s.section === 'math' ? 'Math' : 'English'} · Level {s.level}</h3>
                 <p><strong>{s.counts.distinct.toLocaleString('en')}</strong> distinct correct answers (easy {s.counts.easy}, medium {s.counts.medium}, hard {s.counts.hard})</p>
-                <p className="fine">Map progress {s.effective.toFixed(1)} = {s.counts.distinct} + harder-work bonus {s.bonus.toFixed(1)} (max 50). The bonus never counts toward 2,000.</p>
-                <p>{s.trialPassed ? 'Final trial passed.' : s.remainingForGate ? `${s.remainingForGate.toLocaleString('en')} more distinct correct answers for the 2,000 requirement.` : '2,000 requirement met.'}</p>
+                <p className="fine">Map progress {s.effective.toFixed(1)} = {s.counts.distinct} + harder-work bonus {s.bonus.toFixed(1)} (max {currentRules().bonusCap}). The bonus never counts toward {currentRules().requiredDistinct.toLocaleString('en')}.</p>
+                <p>{s.trialPassed ? 'Final trial passed.' : s.remainingForGate ? `${s.remainingForGate.toLocaleString('en')} more distinct correct answers for the ${currentRules().requiredDistinct.toLocaleString('en')} requirement.` : `${currentRules().requiredDistinct.toLocaleString('en')} requirement met.`}</p>
                 {s.toNextStep !== null && <p className="fine">Next level ({s.level + 10}): {s.toNextStep} more correct (fewer if medium or hard).</p>}
               </div>
             ))}
@@ -317,12 +323,12 @@ export function MeSheet({ state, store, user, onSignOut, onChangeCharacter, onCl
             <strong>Next landmark:</strong> {goal.label}{goal.kind === 'city' && <> — {CITY_BY_ID.get(goal.city!)!.name} at Journey {goal.overallTarget}. {goal.levelsNeeded} levels to go: about {goal.mathOnly ?? '—'} more Math answers, or {goal.rwOnly ?? '—'} more English answers, or a mix.</>}
           </div>
           <div className="stat-row">
-            <div><strong>{state.activeDays.length}</strong><span>active days / 60</span></div>
+            <div><strong>{state.activeDays.length}</strong><span>active days / {REQUIRED_DAYS}</span></div>
             <div><strong>{state.xp.toLocaleString('en')}</strong><span>XP</span></div>
             <div><strong>{state.streak}</strong><span>streak (best {state.bestStreak})</span></div>
             <div><strong>{state.comebacks.length}</strong><span>comebacks</span></div>
           </div>
-          <p className="fine">XP is separate from Journey Levels. Streak bonus: ×1.15 per correct answer in a row, up to ×4; a miss resets it.</p>
+          <p className="fine">XP is separate from Journey Levels. Streak bonus: ×{currentRules().streakGrowth} per correct answer in a row, up to ×{currentRules().maxMultiplier}; a miss resets it.</p>
           <h3 className="sub">{t('trials')}</h3>
           <TrialGates state={state} onStartTrial={onStartTrial} />
           {state.trials.math.remediation || state.trials.rw.remediation ? <button className="btn" onClick={() => onStart('targeted', { section: state.trials.math.remediation ? 'math' : 'rw' })}>Start targeted practice</button> : null}
@@ -364,6 +370,7 @@ export function MeSheet({ state, store, user, onSignOut, onChangeCharacter, onCl
             <div className="mentor-row">{(['sage', 'spark', 'challenger'] as const).map((role) => { const mm = activePack().mentors[role]; return <div key={role} className="mentor-mini"><MentorFace m={mm} size={48} /><div><strong>{mm.name}</strong><p className="fine">{mm.intro}</p></div></div>; })}</div>
             <p className="fine">Character pack: {activePack().name}.</p>
           </fieldset>
+          <details className="credits-box"><summary>Photo credits</summary><PhotoCredits /></details>
           <p className="fine">{store.mode === 'device' ? 'Demo mode: progress is saved on this device only. Run the Ilm 1600 server for accounts.' : store.mode === 'account' ? 'Progress is saved to your account and scored on the server.' : 'Developer preview: nothing is saved.'}</p>
         </div>
       )}

@@ -20,6 +20,8 @@ export const ICONS: Record<string, string> = {
   replay: 'M4 12a8 8 0 108-8H7M7 1L4 4l3 3',
   layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
   filter: 'M4 5h16l-6 8v6l-4-2v-4z',
+  photo: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8z',
+  next: 'M9 5l7 7-7 7',
   globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
 };
 

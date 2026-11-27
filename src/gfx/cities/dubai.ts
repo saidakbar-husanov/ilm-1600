@@ -69,10 +69,65 @@ export function buildDubai({ r, quality, completed }: CityBuildInput): CityScene
     if (i % 2 === 0) { k.b('sandBrick').box(x + 8, 9, z, 6, 9, 6, { uvScale: 6 }); k.b('base').setColor('#6b5a45').box(x + 8, 15, z + 3.05, 4, 3, 0.2); }
   }
 
+  // ---- Dubai Creek beside the souk (ref. DXB03, DXB04): quays, moored dhows, abras crossing,
+  // and low sand-coloured buildings with balconies on the far bank.
+  const CK = { x0: -470, x1: 20, z: 395, w: 44 };
+  const ckx = (CK.x0 + CK.x1) / 2, ckl = CK.x1 - CK.x0;
+  k.b('water').setColor('#2f7d8c').plane(ckx, 0.25, CK.z, ckl, CK.w, 0);
+  for (const side of [-1, 1]) {
+    const qz = CK.z + side * (CK.w / 2 + 1.2);
+    k.b('sandBrick').setColor('#efe0c4').box(ckx, 0, qz, ckl, 0.7, 2.4, { uvScale: 4 });
+    for (let x = CK.x0 + 12; x < CK.x1 - 6; x += 16) k.b('wood').setColor('#ffffff').cyl(x, 0, qz - side * 1.4, 0.25, 0.25, 1.6, 6);
+  }
+  for (let i = 0; i < 6; i++) k.block(CK.x0 + 45 + i * 78, CK.z + 52, 60, 22, 16 + (i % 3) * 6, 'stone', { tint: ['#f3e6cc', '#efe1c9', '#f6ecd8'][i % 3], floor: 3.2 });
+  // moored dhows along the souk side
+  for (let i = 0; i < 4; i++) {
+    const x = CK.x0 + 70 + i * 110, z = CK.z - CK.w / 2 + 4.5;
+    const dh = k.b('wood').setColor('#ffffff');
+    dh.box(x, 0.2, z, 22, 2.4, 6.5, { uvScale: 3 });
+    dh.box(x - 9, 2.6, z, 5, 1.6, 6, { uvScale: 2 });
+    dh.prism([[x + 11, z - 3.25], [x + 16, z], [x + 11, z + 3.25]], 0.2, 2.6);
+    k.b('base').setColor('#3b2a1c').cyl(x + 2, 2.6, z, 0.2, 0.14, 9, 6);
+  }
+  k.water(ckx, CK.z, ckl, CK.w);
+  k.solidBox(ckx, CK.z + CK.w / 2 + 1.2, ckl, 2.4, 0, 1); // far-bank quay keeps the bank tidy
+
+  // ---- Dubai Marina (ref. DXB01 tower spacing, DXB02 railing-height waterfront): a canal between
+  // slim towers, yachts at the pontoons and a railed Marina Walk.
+  const MA = { x: -880, z0: -85, z1: 205, w: 70 };
+  const maz = (MA.z0 + MA.z1) / 2, mal = MA.z1 - MA.z0;
+  k.b('water').setColor('#2a6f6a').plane(MA.x, 0.25, maz, MA.w, mal, 0);
+  k.water(MA.x, maz, MA.w, mal);
+  for (const side of [-1, 1]) {
+    const ex = MA.x + side * (MA.w / 2);
+    k.b('paving').setColor('#e9e2d4').plane(ex + side * 5, 0.07, maz, 10, mal, 6);
+    k.b('metal').setColor('#eef1f3').box(ex + side * 0.3, 1.0, maz, 0.18, 0.16, mal);
+    k.b('metal').box(ex + side * 0.3, 0.5, maz, 0.1, 0.1, mal);
+    for (let z = MA.z0 + 2; z < MA.z1; z += 2.5) k.b('metal').box(ex + side * 0.3, 0, z, 0.08, 1.1, 0.08);
+    if (hi) for (let z = MA.z0 + 10; z < MA.z1; z += 24) k.tree(ex + side * 8, z, 9, 'palm');
+    // towers: tall glass and sand-coloured residential slabs, closely spaced
+    for (let i = 0; i < 7; i++) {
+      const z = MA.z0 + 18 + i * 42 + (side > 0 ? 20 : 0);
+      const h = 190 + ((i * 53 + (side > 0 ? 71 : 0)) % 140);
+      const x = ex + side * (34 + (i % 2) * 10);
+      if ((i + (side > 0 ? 1 : 0)) % 3) k.tower(x, z, [{ w: 24, d: 24, h: h * 0.82 }, { w: 19, d: 19, h: h * 0.12 }, { w: 12, d: 12, h: h * 0.06 }], i % 3 ? 'glass' : 'glassDark', 0.25 * side + i * 0.1, i % 2 ? 0 : 22);
+      else k.tower(x, z, [{ w: 30, d: 24, h: h * 0.7 }, { w: 24, d: 20, h: h * 0.15 }], 'stone', 0.1 * side, 12);
+    }
+  }
+  for (let i = 0; i < 12; i++) {
+    const z = MA.z0 + 14 + i * 23, x = MA.x + (i % 2 ? 24 : -24), L = 14 + (i % 3) * 4;
+    const y = k.b('base').setColor('#fbfbfa');
+    y.box(x, 0.2, z, 5, 2, L);
+    y.prism([[x - 2.5, z + L / 2], [x, z + L / 2 + 4], [x + 2.5, z + L / 2]], 0.2, 2);
+    y.box(x, 2.2, z - 1, 4, 1.6, L * 0.5);
+    y.box(x, 3.8, z - 2, 3.2, 1, L * 0.3);
+    k.b('glassDark').setColor('#ffffff').box(x, 2.6, z - 1, 4.06, 0.7, L * 0.45);
+  }
+
   // ---- Downtown and Marina towers
   const towers: [number, number, number, number][] = [[-180, -300, 34, 250], [-120, -380, 30, 300], [140, -330, 36, 280], [220, -420, 30, 330], [300, -300, 28, 220], [-260, -420, 28, 200], [80, -560, 34, 240], [-60, -560, 26, 260]];
   towers.forEach(([x, z, w, h], i) => k.tower(x, z, [{ w, d: w * 0.8, h: h * 0.6 }, { w: w * 0.8, d: w * 0.65, h: h * 0.3 }, { w: w * 0.55, d: w * 0.45, h: h * 0.1 }], i % 3 ? 'glass' : 'glassDark', i * 0.4, i % 2 ? 24 : 0));
-  scatter(k, { seed: 12, count: hi ? 90 : 40, rMin: 250, rMax: 1100, keepOut: [[bk[0], bk[2], 90], [df[0], df[2], 90], [mf[0], mf[2], 80], [rv[0], rv[2], 80], [sk[0], sk[2], 90]], avoid: (x, z) => z < -700 || Math.abs(z + 120) < 40 || Math.abs(x - 60) < 25, styles: ['concrete', 'glass', 'stone'], tints: ['#f5ecdc', '#ffffff', '#efe3cf'] });
+  scatter(k, { seed: 12, count: hi ? 90 : 40, rMin: 250, rMax: 1100, keepOut: [[bk[0], bk[2], 90], [df[0], df[2], 90], [mf[0], mf[2], 80], [rv[0], rv[2], 80], [sk[0], sk[2], 90]], avoid: (x, z) => z < -700 || Math.abs(z + 120) < 40 || Math.abs(x - 60) < 25 || (x > -500 && x < 50 && z > 350 && z < 470) || (x < -760 && x > -1010 && z > -110 && z < 240), styles: ['concrete', 'glass', 'stone'], tints: ['#f5ecdc', '#ffffff', '#efe3cf'] });
   // Dunes on the horizon
   for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI + 0.2; k.b('sand').setColor('#ffffff').lathe(Math.cos(a) * 2300, 0, Math.sin(a) * 2300 + 400, [[260, 0], [140, 40], [0.1, 60]], 10); }
 
@@ -97,6 +152,26 @@ export function buildDubai({ r, quality, completed }: CityBuildInput): CityScene
   }
   fountains.visible = completed;
   root.add(water, fountains);
+  // Abras shuttling across the creek: wooden hull, flat canopy on posts, a small flag.
+  const abras: Node[] = [];
+  for (let i = 0; i < 4; i++) {
+    const hull = k.node((m) => {
+      m.setColor('#ffffff'); m.box(0, 0, 0, 3.2, 1.1, 10);
+      m.setColor('#e4dccb'); m.box(0, 1.1, 0, 2.6, 0.5, 7);
+    }, 'wood');
+    const top = k.node((m) => {
+      m.setColor('#6d4a2d'); for (const [x, z] of [[-1.3, -3.5], [1.3, -3.5], [-1.3, 3.5], [1.3, 3.5]]) m.cyl(x, 1.1, z, 0.08, 0.08, 2, 4, { caps: false });
+      m.setColor('#e9e1cf'); m.box(0, 3.1, 0, 3.4, 0.22, 8.4);
+      m.setColor('#d22a2a'); m.box(0, 3.3, -3.9, 0.06, 1, 0.5);
+      m.setColor('#1d8a3a'); m.box(0, 3.95, -3.45, 0.06, 0.33, 0.9);
+      m.setColor('#f4f4f4'); m.box(0, 3.62, -3.45, 0.06, 0.33, 0.9);
+      m.setColor('#151515'); m.box(0, 3.3, -3.45, 0.06, 0.33, 0.9);
+      m.setColor('#3a3a3a'); m.cyl(0, 3.3, -4.2, 0.04, 0.04, 1.3, 4, { caps: false });
+    }, 'base');
+    hull.add(top);
+    abras.push(hull);
+    root.add(hull);
+  }
 
   return {
     statics, root,
@@ -112,6 +187,14 @@ export function buildDubai({ r, quality, completed }: CityBuildInput): CityScene
     },
     setCompleted(done) { fountains.visible = done; water.position = [rv[0], done ? 18.5 : 4, rv[2]]; },
     update(t) {
+      abras.forEach((a, i) => {
+        // each crosses and returns, pausing at the landings
+        const ph = ((t / 26 + i * 0.27) % 1) * 2;
+        const f = ph < 1 ? Math.min(1, Math.max(0, (ph - 0.1) / 0.8)) : Math.min(1, Math.max(0, (2 - ph - 0.1) / 0.8));
+        const e = f * f * (3 - 2 * f);
+        a.position = [CK.x0 + 60 + i * 115, 0.15, CK.z - CK.w / 2 + 7 + e * (CK.w - 14)];
+        a.rotation = [0, ph < 1 ? 0 : Math.PI, Math.sin(t * 1.7 + i) * 0.03];
+      });
       if (!fountains.visible) return;
       fountains.children.forEach((j, i) => { j.scale = [1, 0.85 + Math.sin(t * 3 + i) * 0.15, 1]; });
     },

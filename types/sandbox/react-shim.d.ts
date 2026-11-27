@@ -18,4 +18,5 @@ declare module 'react/jsx-runtime' {
   export namespace JSX { interface IntrinsicElements { [k: string]: H } interface Element {} interface IntrinsicAttributes { key?: any } }
 }
 declare module 'react-dom/client' { export function createRoot(el: Element): { render(n: any): void }; }
+declare module 'react-dom' { export function createPortal(children: any, container: Element): any; }
 declare module '*.css';

@@ -1,4 +1,5 @@
 import { Kit } from '../kit';
+import type { V3 } from '../math3d';
 
 export function mulberry(seed: number) {
   let a = seed >>> 0;
@@ -31,4 +32,27 @@ export function scatter(k: Kit, o: { seed: number; count: number; rMin: number; 
     if (o.trees !== false && k.quality === 'high' && !tall && rand() < 0.5) k.tree(x + 28, z + 14, 10, 'plane', i);
     i++;
   }
+}
+
+/**
+ * Bayterek, centred on the origin (ref. AST01 for the silhouette): white columns that pinch in and open
+ * into a spiky crown around a gold glass sphere 22 m across. The top of the sphere is exactly 105 m,
+ * the height the Bayterek Survey mission gives, and no crown tip rises above it.
+ */
+export function bayterek(k: Kit, hi: boolean) {
+  const white = k.b('base').setColor('#f6f4ef');
+  const N = hi ? 18 : 12;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2, tw = 0.22;
+    const p = (rad: number, y: number, t: number): V3 => [Math.cos(a + t) * rad, y, Math.sin(a + t) * rad];
+    white.tube([p(9.5, 0, 0), p(6.6, 16, tw * 0.25), p(4.6, 38, tw * 0.5), p(4.1, 58, tw * 0.7), p(5.4, 71, tw * 0.85), p(9.6, 81, tw), p(12.8, 91, tw), p(13.2, 99, tw), p(11.8, 104.5, tw)], 0.42, 5);
+    const b = a + Math.PI / N;
+    const q = (rad: number, y: number): V3 => [Math.cos(b) * rad, y, Math.sin(b) * rad];
+    white.tube([q(6.2, 75), q(10.5, 83), q(14.2, 92), q(14.6, 98), q(13.8, 103)], 0.26, 4);
+  }
+  for (const [y, rr] of [[16, 6.6], [38, 4.6], [58, 4.1], [71, 5.4], [81, 9.6]] as [number, number][]) white.torus(0, y, 0, rr, 0.22, 36, 4);
+  white.cyl(0, 0, 0, 2.6, 2.6, 83, 12);
+  white.lathe(0, 0, 0, [[16, 0], [16, 1.2], [12, 1.2], [12, 2.4]], 32);
+  k.b('glass').setColor('#dbe8ee').cyl(0, 0, 0, 8.6, 8.6, 4, 24, { uvScale: 4 });
+  k.b('goldGlass').setColor('#ffffff').sphere(0, 94, 0, 11, hi ? 40 : 24);
 }

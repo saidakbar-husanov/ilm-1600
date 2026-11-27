@@ -1,7 +1,7 @@
 import { hexLin, trs, type V3 } from '../math3d';
 import { makeEnv, Node } from '../renderer';
 import { Kit, pose, type CityBuildInput, type CityScene } from '../kit';
-import { scatter } from './shared';
+import { bayterek, scatter } from './shared';
 
 export function buildAstana({ r, quality, completed }: CityBuildInput): CityScene {
   const k = new Kit(r, quality);
@@ -18,17 +18,21 @@ export function buildAstana({ r, quality, completed }: CityBuildInput): CityScen
   k.road(-520, -60, 520, -60, 16);
   k.road(-520, 60, 520, 60, 16);
 
-  // ---- Bayterek: white lattice "tree" holding a golden sphere (105 m)
-  const white = k.b('base').setColor('#f6f4ef');
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2, tw = 0.35;
-    const p = (rad: number, y: number, tw2: number): V3 => [Math.cos(a + tw2) * rad, y, Math.sin(a + tw2) * rad];
-    white.tube([p(10, 0, 0), p(6, 20, tw * 0.3), p(4, 45, tw * 0.6), p(4.5, 70, tw * 0.8), p(8, 82, tw), p(10.5, 92, tw)], 0.55, 6);
-  }
-  white.cyl(0, 0, 0, 3, 3, 86, 12);
-  white.lathe(0, 0, 0, [[16, 0], [16, 1.2], [12, 1.2], [12, 2.4]], 32);
-  k.b('gold').setColor('#ffffff').sphere(0, 97, 0, 11, hi ? 32 : 20);
+  // ---- Bayterek (ref. AST01): a sheaf of white columns that pinches in and opens into a spiky crown
+  // around a gold glass sphere 22 m across; 105 m to the top, as the Bayterek Survey mission states.
+  bayterek(k, hi);
   k.b('paving').setColor('#e7e2d8').cap(Array.from({ length: 40 }, (_, i) => [Math.cos((i / 40) * Math.PI * 2) * 40, Math.sin((i / 40) * Math.PI * 2) * 40] as [number, number]), 0.1);
+  // Nurzhol Boulevard detail (ref. AST03): flower parterres, globe lamps and blue spruces along the axis.
+  for (let x = -460; x <= 460; x += 70) {
+    if (Math.abs(x) < 40) continue;
+    k.b('base').setColor('#e9c53a').plane(x - 14, 0.1, 0, 10, 14, 0);
+    k.b('base').setColor('#d96a3a').plane(x + 14, 0.1, 0, 10, 14, 0);
+  }
+  if (hi) for (let x = -455; x <= 455; x += 35) {
+    if (Math.abs(x) < 45) continue;
+    for (const z of [-14, 14]) { k.b('metal').setColor('#59626a').cyl(x, 0, z, 0.12, 0.09, 6, 6, { caps: false }); k.b('lampHead', { kind: 'unlit', color: [1, 0.96, 0.86], castShadow: false }).sphere(x, 6.3, z, 0.55, 8); }
+    k.tree(x + 17, -22, 10, 'pine', x); k.tree(x + 17, 22, 10, 'pine', x + 1);
+  }
 
   // ---- Khan Shatyr: tilted transparent tent (west end)
   const ks: V3 = [-560, 0, 10];
@@ -58,10 +62,32 @@ export function buildAstana({ r, quality, completed }: CityBuildInput): CityScen
   k.b('grass').setColor('#ffffff').plane(580, 0.06, 0, 30, 2400, 24);
   k.b('grass').setColor('#ffffff').plane(700, 0.06, 0, 30, 2400, 24);
 
+  // ---- Esil (Ishim) embankment (ref. AST04, AST05): granite promenades with a balustrade, white rotunda
+  // pavilions on the corners, and warm-coloured apartment towers on the far bank.
+  for (const side of [-1, 1]) {
+    const edge = 640 + side * 45;
+    k.b('granite').setColor('#d8b8a8').plane(edge + side * 4, 0.07, 0, 8, 2400, 6);
+    for (const zc of [-607.5, 607.5]) k.b('granite').setColor('#e4cbbd').box(edge + side * 0.4, 0, zc, 0.8, 1.05, 1185, { uvScale: 3 });
+    for (let z = -1080; z <= 1080; z += 180) {
+      if (Math.abs(z) < 40) continue;
+      const rx = edge + side * 5;
+      for (let c = 0; c < 6; c++) { const a = (c / 6) * Math.PI * 2; k.b('base').setColor('#f7f5f0').cyl(rx + Math.cos(a) * 2.6, 0, z + Math.sin(a) * 2.6, 0.22, 0.22, 4.2, 8); }
+      k.b('base').setColor('#f7f5f0').cyl(rx, 4.2, z, 3.1, 3.1, 0.5, 16);
+      k.b('base').setColor('#f2efe8').sphere(rx, 4.7, z, 3.1, 14, { from: 0, to: Math.PI / 2, squashY: 0.8 });
+      k.solidCircle(rx, z, 3, 6);
+    }
+  }
+  const warm = ['#f2c46b', '#eea760', '#f4d9a8', '#e98f5d', '#f6e3c3'];
+  [-560, -470, -380, -290, -200, 330, 420, 510, 600].forEach((z, i) => {
+    const h = 34 + (i % 3) * 12;
+    k.block(772, z, 40, 22, h, 'panel', { tint: warm[i % warm.length], floor: 3 });
+    if (i === 2 || i === 7) { k.block(772, z, 22, 18, h + 26, 'stone', { tint: '#f1ddb7', floor: 3.2 }); k.b('roof').setColor('#3b4a5c').with(trs([772, h + 26, z], [0, Math.PI / 4, 0]), () => k.b('roof').lathe(0, 0, 0, [[9, 0], [0.3, 14]], 4)); k.b('gold').setColor('#ffffff').cyl(772, h + 40, z, 0.4, 0.05, 8, 6); }
+  });
+
   // ---- Business district towers north of the boulevard
   const towers: [number, number, number, number][] = [[-300, -220, 30, 180], [-250, -300, 26, 140], [-180, -260, 34, 220], [-120, -330, 24, 120], [80, -260, 30, 160], [160, -320, 28, 190], [240, -240, 30, 130]];
   towers.forEach(([x, z, w, h], i) => k.tower(x, z, [{ w, d: w, h: h * 0.7 }, { w: w * 0.85, d: w * 0.85, h: h * 0.3 }], i % 2 ? 'glass' : 'glassDark', i * 0.3, i % 3 === 0 ? 20 : 0));
-  scatter(k, { seed: 7, count: hi ? 110 : 50, rMin: 180, rMax: 900, keepOut: [[0, 0, 80], [ks[0], ks[2], 120], [ao[0], ao[2], 90], [py[0], py[2], 80], [na[0], na[2], 80], [640, 0, 0]], avoid: (x, z) => Math.abs(z) < 90 || Math.abs(x - 640) < 70, styles: ['panel', 'panel', 'glass', 'concrete'], tints: ['#ffffff', '#f6e7d1', '#e4eef6', '#f0d9c4'] });
+  scatter(k, { seed: 7, count: hi ? 110 : 50, rMin: 180, rMax: 900, keepOut: [[0, 0, 80], [ks[0], ks[2], 120], [ao[0], ao[2], 90], [py[0], py[2], 80], [na[0], na[2], 80], [640, 0, 0]], avoid: (x, z) => Math.abs(z) < 90 || Math.abs(x - 640) < 70 || (Math.abs(x - 772) < 45 && Math.abs(z) > 170), styles: ['panel', 'panel', 'glass', 'concrete'], tints: ['#ffffff', '#f6e7d1', '#e4eef6', '#f0d9c4'] });
 
   // ---- Walkable world
   k.solidCircle(0, 0, 12, 105);
@@ -80,12 +106,20 @@ export function buildAstana({ r, quality, completed }: CityBuildInput): CityScen
   const beacon = new Node();
   beacon.add(k.node((m) => {
     m.setColor('#ffffff');
-    m.cyl(0, 108, 0, 1.2, 1.2, 600, 10, { caps: false });
-    m.torus(0, 97, 0, 14, 0.6, 48, 6);
-    for (const [x, z] of [[75, 0], [-52, 50], [0, -70]] as [number, number][]) { m.tube([[x, 1, z], [0, 97, 0]], 0.4, 4); m.cyl(x, 0, z, 3, 3, 1.5, 12); }
+    m.cyl(0, 105, 0, 1.2, 1.2, 600, 10, { caps: false });
+    m.torus(0, 94, 0, 14, 0.6, 48, 6);
+    for (const [x, z] of [[75, 0], [-52, 50], [0, -70]] as [number, number][]) { m.tube([[x, 1, z], [0, 94, 0]], 0.4, 4); m.cyl(x, 0, z, 3, 3, 1.5, 12); }
   }, { kind: 'unlit', color: hexLin('#ffe9a6'), emissive: hexLin('#ffb43a'), castShadow: false, opacity: 0.85 }));
   beacon.visible = completed;
   root.add(beacon);
+  // A river tour boat (ref. AST05) cruising the Esil.
+  const boat = k.node((m) => {
+    m.setColor('#f6f7f8'); m.box(0, 0, 0, 5, 1.6, 16); m.box(0, 0.4, 8.6, 3, 1.2, 1.4);
+    m.setColor('#1f6fb2'); m.box(0, 1.6, 0, 4.4, 0.2, 13);
+    m.setColor('#e7eef3'); m.box(0, 1.8, -1, 4, 2.2, 9);
+    m.setColor('#d93a33'); m.box(0, 4.0, -1, 4.8, 0.3, 10.5);
+  }, { spec: 0.4, shine: 40 });
+  root.add(boat);
 
   return {
     statics, root,
@@ -100,6 +134,11 @@ export function buildAstana({ r, quality, completed }: CityBuildInput): CityScen
       'nur-alem': { anchor: [na[0], 92, na[2]], radius: 50, pose: pose([na[0], 40, na[2]], 260, 0.4, 0.2) },
     },
     setCompleted(done) { beacon.visible = done; },
-    update() { /* static city */ },
+    update(t) {
+      // back and forth on the stretch north of the bridge
+      const d = (t * 6) % 1800, z = d < 900 ? 60 + d : 60 + 1800 - d;
+      boat.position = [628, 0.25, z];
+      boat.rotation = [0, d < 900 ? 0 : Math.PI, 0];
+    },
   };
 }

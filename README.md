@@ -164,7 +164,7 @@ Rewards can't be gamed:
 | Renderer and city scenes | `src/gfx/renderer.ts`, `src/gfx/kit.ts`, `src/gfx/cities/` |
 | Screens (sign-in, character choice, world, missions, sheets, trials) | `src/ui/` |
 
-The 3D engine is a compact WebGL2 renderer written for this project. It has shadows, fog, sky, procedural textures, wall ambient occlusion and batching. All buildings, people and textures are generated in code, so the game downloads no model or image files and a city loads in one small chunk.
+The 3D engine is a compact WebGL2 renderer written for this project. It has shadows, fog, sky, procedural textures, wall ambient occlusion and batching. All buildings, people and textures are generated in code, so the game downloads no model files and a city loads in one small chunk. The landmarks were modelled from reference photographs of the real places (see `public/photos/CREDITS.md`); those photos load only when a player opens a landmark's photo.
 
 ## Adding content
 
@@ -172,6 +172,7 @@ The 3D engine is a compact WebGL2 renderer written for this project. It has shad
   * duplicates, broken figures, missing answers and incomplete explanations are reported;
   * trial items stay out of practice;
   * F&F bank exports are converted automatically.
+* **Photos of the real places:** `public/photos` holds the credited photos shown on landmark cards. `public/photos/CREDITS.md` lists every photo's licence, the edits made, and which 3D scenes each one shaped; the same list is in the game under Settings → Photo credits. The photo data lives in `src/content/photos.ts`. To compare a 3D landmark with a photo, render it with `node tools/scene-shot/shoot.mjs shots.json outDir`.
 * **Character packs:** set `window.ILM1600_CHARACTER_PACK` (same shape as `ORIGINAL_PACK` in `src/content/mentors.ts`) to replace mentor names, portraits and lines as one unit.
 * **Calculator:** if the page loads Desmos (`window.Desmos`), it replaces the built-in calculator.
 

@@ -46,6 +46,13 @@ function shade(hex: string, amt: number): string {
   return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
 
+/** Blend two hex colours (t = 0 → a, 1 → b) into a hex colour. */
+function mix(a: string, b: string, t: number): string {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = (sh: number) => Math.round(((pa >> sh) & 255) * (1 - t) + ((pb >> sh) & 255) * t);
+  return '#' + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1);
+}
+
 const PAINTERS: Record<string, Painter> = {
   glass: (c, s, r) => windowGrid(c, s, r, { wall: '#c9d1d8', glass: ['#5d7d99', '#6a8aa6', '#557590', '#7393ad'], cols: 4, rows: 4, wx: 0.86, wy: 0.8, frame: '#b8c2cb' }),
   glassDark: (c, s, r) => windowGrid(c, s, r, { wall: '#39424d', glass: ['#3d5872', '#46627d', '#355069'], cols: 6, rows: 8, wx: 0.9, wy: 0.84, lit: 0.06 }),
@@ -216,6 +223,76 @@ const PAINTERS: Record<string, Painter> = {
     c.fillRect(0, 0, s, s);
     for (let x = 0; x < 16; x++) { c.fillStyle = x % 2 ? '#1f8fb4' : '#33b9d2'; c.fillRect(x * (s / 16), 0, s / 16 - 2, s); }
     for (let i = 0; i < 6; i++) { c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(0, i * (s / 6), s, 2); }
+  },
+  // Chorsu Bazaar dome (ref. TAS01): pale turquoise mosaic, white ribs, a deep-blue scalloped band near the rim.
+  // Canvas bottom = dome rim (textures are flipped on upload); 24 rib segments once around.
+  chorsuDome: (c, s, r) => {
+    const g = c.createLinearGradient(0, 0, 0, s);
+    g.addColorStop(0, '#d2ece4'); g.addColorStop(0.5, '#a6dacd'); g.addColorStop(1, '#6fb9c4');
+    c.fillStyle = g; c.fillRect(0, 0, s, s);
+    for (let i = 0; i < 2600; i++) { c.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(20,80,110,0.14)'; c.fillRect(r() * s, r() * s, 2, 2); }
+    const n = 24, w = s / n;
+    for (let k = 0; k < n; k++) {
+      const x0 = k * w;
+      // scalloped blue band, hanging toward the rim
+      c.fillStyle = 'rgba(52,104,178,0.78)';
+      c.beginPath(); c.moveTo(x0, s * 0.6); c.quadraticCurveTo(x0 + w * 0.5, s * 0.58, x0 + w, s * 0.6); c.lineTo(x0 + w, s * 0.74); c.quadraticCurveTo(x0 + w * 0.55, s * 0.8, x0 + w * 0.5, s * 0.93); c.quadraticCurveTo(x0 + w * 0.45, s * 0.8, x0, s * 0.74); c.closePath(); c.fill();
+      c.fillStyle = 'rgba(150,205,225,0.8)';
+      c.beginPath(); c.arc(x0 + w / 2, s * 0.7, w * 0.14, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#e8f4f2';
+      c.beginPath(); c.arc(x0 + w / 2, s * 0.7, w * 0.06, 0, Math.PI * 2); c.fill();
+      // white rib on the seam
+      c.fillStyle = '#f4f6f2'; c.fillRect(x0 - 1.5, 0, 3, s);
+    }
+    c.fillStyle = '#f4f6f2'; c.fillRect(0, s * 0.965, s, s * 0.035);
+  },
+  // Glazed ceramic wall courses of Tashkent metro stations (ref. TAS03, TAS05 — colours and glaze only):
+  // horizontal tiles shading from deep blue to almost white.
+  metroTile: (c, s, r) => {
+    const rows = 16, h = s / rows;
+    for (let y = 0; y < rows; y++) {
+      const t = y / (rows - 1);
+      const base = t < 0.5 ? mix('#163f8f', '#4f8fd6', t * 2) : mix('#4f8fd6', '#e8f1fa', (t - 0.5) * 2);
+      for (let x = 0; x < 4; x++) {
+        c.fillStyle = shade(base, (r() - 0.5) * 0.08);
+        c.fillRect(x * (s / 4) + (y % 2 ? s / 8 : 0) - s / 8, y * h, s / 4 - 1.5, h - 1.5);
+      }
+      c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(0, y * h + 1, s, 1.5);
+    }
+  },
+  // Dressed granite blocks without windows (bridge towers, embankments).
+  granite: (c, s, r) => {
+    c.fillStyle = '#c9bea6'; c.fillRect(0, 0, s, s);
+    const rows = 8, h = s / rows;
+    for (let y = 0; y < rows; y++) for (let x = -1; x < 4; x++) {
+      c.fillStyle = shade('#c9bea6', (r() - 0.5) * 0.14);
+      c.fillRect(x * (s / 3) + (y % 2 ? s / 6 : 0) + 1.5, y * h + 1.5, s / 3 - 3, h - 3);
+    }
+    noise(c, s, r, 0.1);
+  },
+  // Gold-tinted glass with a mullion grid (Bayterek sphere, ref. AST01).
+  goldGlass: (c, s, r) => {
+    const g = c.createLinearGradient(0, 0, s, s);
+    g.addColorStop(0, '#f2cf72'); g.addColorStop(0.5, '#c8922c'); g.addColorStop(1, '#e9bd56');
+    c.fillStyle = g; c.fillRect(0, 0, s, s);
+    noise(c, s, r, 0.06, false);
+    c.strokeStyle = 'rgba(255,248,225,0.75)'; c.lineWidth = 2;
+    for (let i = 0; i <= 8; i++) { c.beginPath(); c.moveTo(i * s / 8, 0); c.lineTo(i * s / 8, s); c.stroke(); c.beginPath(); c.moveTo(0, i * s / 8); c.lineTo(s, i * s / 8); c.stroke(); }
+  },
+  // Weathered teak planks (Dubai Creek abras, ref. DXB03, DXB04).
+  wood: (c, s, r) => {
+    c.fillStyle = '#6e4a2c'; c.fillRect(0, 0, s, s);
+    const n = 10, h = s / n;
+    for (let y = 0; y < n; y++) { c.fillStyle = shade('#6e4a2c', (r() - 0.5) * 0.18); c.fillRect(0, y * h + 1, s, h - 2); }
+    noise(c, s, r, 0.12);
+  },
+  // Painted riveted steel plate (Westminster Bridge green, NYC elevated lines).
+  steelPlate: (c, s, r) => {
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, s, s);
+    c.fillStyle = 'rgba(0,0,0,0.12)';
+    for (let i = 0; i < 4; i++) { c.fillRect(0, i * s / 4, s, 2); c.fillRect(i * s / 4, 0, 2, s); }
+    for (let i = 0; i < 16; i++) for (let j = 0; j < 4; j++) { c.beginPath(); c.arc(i * s / 16 + 4, j * s / 4 + 6, 1.6, 0, Math.PI * 2); c.fill(); }
+    noise(c, s, r, 0.05);
   },
   clockFace: (c, s) => {
     c.fillStyle = '#c8a24a';

@@ -1,3 +1,4 @@
+import { currentRules } from '../engine/config';
 import { useEffect, useRef, useState } from 'react';
 import { DOMAIN_LABEL } from '../content/i18n';
 import type { TrialResult } from '../engine/game';
@@ -35,7 +36,7 @@ export function TrialScreen({ store, state, trialRunId, lang, onClose }: { store
       <aside className="runner trial" aria-label="Trial results">
         <header className="runner-head"><div><p className="kicker">{section} final trial</p><h2>{passed ? `Passed: ${section} Level 800` : 'Not this time'}</h2></div><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" /></button></header>
         <div className="runner-body">
-          <div className="stat-row"><div><strong>{result.run.score} / 20</strong><span>correct</span></div><div><strong>{Math.round((result.run.score! / 20) * 100)}%</strong><span>pass mark 80%</span></div></div>
+          <div className="stat-row"><div><strong>{result.run.score} / {result.run.qids.length}</strong><span>correct</span></div><div><strong>{Math.round((result.run.score! / result.run.qids.length) * 100)}%</strong><span>pass mark {Math.round(currentRules().trialPass * 100)}%</span></div></div>
           {passed ? <p className="ok-note">{section} is complete at 800.{state.trials.math.passed && state.trials.rw.passed ? ' Both trials passed — Journey Level 1600.' : ' The other section still needs its own trial for 1600.'}</p>
             : <p>Targeted practice is assigned in {state.trials[run.section].remediation?.domains.map((d) => DOMAIN_LABEL[d]).join(', ')}. Finish it to unlock a fresh attempt with new questions.</p>}
           <h3 className="sub">Review</h3>

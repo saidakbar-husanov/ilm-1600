@@ -1,6 +1,7 @@
 import { hexLin, trs, type V3 } from '../math3d';
 import { makeEnv, Node } from '../renderer';
 import { paintSign } from '../textures';
+import type { Mesher } from '../geometry';
 import { Kit, pose, type CityBuildInput, type CityScene } from '../kit';
 import { mulberry } from './shared';
 
@@ -76,33 +77,114 @@ export function buildNewYork({ r, quality, completed, headline }: CityBuildInput
   cu.tube([[sl[0] + 3, 28, sl[2]], [sl[0] + 4.5, 36, sl[2]], [sl[0] + 5, 44, sl[2]]], 1, 6);
   k.b('gold').setColor('#ffffff').lathe(sl[0] + 5, 44, sl[2], [[0.8, 0], [2, 2], [0.1, 4.5]], 10);
 
-  // ---- Brooklyn Bridge over the East River
+  // ---- Brooklyn Bridge over the East River (ref. NYC01 tower silhouette against the skyline, NYC02 the
+  // deck truss from below): granite towers with twin pointed arches, four main cables, vertical
+  // suspenders and the diagonal stays that give the bridge its web.
   const bb: V3 = [880, 0, -200];
+  const DECKY = 36;
+  const gran = k.b('granite').setColor('#bdb3a3');
   for (const dx of [-150, 150]) {
-    const s = k.b('stone').setColor('#d8cdb8');
-    s.box(bb[0] + dx, 0, bb[2] - 14, 14, 84, 10, { uvScale: 10 });
-    s.box(bb[0] + dx, 0, bb[2] + 14, 14, 84, 10, { uvScale: 10 });
-    s.box(bb[0] + dx, 56, bb[2], 14, 28, 38, { uvScale: 10 });
+    const tx = bb[0] + dx;
+    gran.box(tx, 0, bb[2], 16, DECKY, 44, { uvScale: 5 });
+    for (const pz of [-18.5, 0, 18.5]) gran.box(tx, DECKY, bb[2] + pz, 16, 22, 7, { uvScale: 5 });
+    for (const [z0, z1] of [[-15, -3.5], [3.5, 15]] as [number, number][]) {
+      const zc = (z0 + z1) / 2, hw = (z1 - z0) / 2, spring = DECKY + 22, apex = spring + 13;
+      const poly: [number, number][] = [[bb[2] + z0, spring], [bb[2] + z0, apex + 6], [bb[2] + z1, apex + 6], [bb[2] + z1, spring]];
+      // pointed (two-centred) arch from the right springing over the apex to the left
+      for (let j = 1; j < 18; j++) {
+        const f = j / 18, zz = z1 - f * (z1 - z0);
+        const d = Math.abs(zz - zc) / hw;
+        poly.push([bb[2] + zz, spring + (apex - spring) * Math.sqrt(Math.max(0, 1 - d * d)) ** 0.75 * (1 - 0.15 * d)]);
+      }
+      plateZY(gran, poly, tx - 8, 16);
+    }
+    gran.box(tx, DECKY + 41, bb[2], 16, 7, 44, { uvScale: 5 });
+    k.b('granite').setColor('#aea493').box(tx, DECKY + 47.5, bb[2], 17.5, 1.4, 45.5, { uvScale: 5 });
   }
-  k.b('base').setColor('#8a8f93').box(bb[0], 36, bb[2], 520, 2, 26);
-  for (const dz of [-12, 12]) {
+  // deck with its dark steel truss
+  const truss = k.b('steelPlate').setColor('#5b5049');
+  truss.box(bb[0], DECKY - 0.8, bb[2], 520, 1.6, 26);
+  for (const dz of [-13, 13]) {
+    truss.box(bb[0], DECKY - 4, bb[2] + dz, 520, 0.6, 0.6);
+    for (let x = -258; x < 258; x += 6) truss.tube([[bb[0] + x, DECKY - 4, bb[2] + dz], [bb[0] + x + 6, DECKY - 0.4, bb[2] + dz]], 0.18, 4);
+  }
+  k.b('base').setColor('#8a8f93').box(bb[0], DECKY + 0.8, bb[2], 520, 0.3, 24);
+  const TOP = DECKY + 45;
+  const cableY = (x: number) => TOP - (TOP - DECKY - 2) * (1 - (x / 150) ** 2);
+  const wire = k.b('metal').setColor('#9fa29e');
+  for (const dz of [-12, -4, 4, 12]) {
     const cable: V3[] = [];
-    for (let i = 0; i <= 30; i++) { const x = -150 + i * 10; const yy = 82 - 46 * (1 - ((x / 150) ** 2)); cable.push([bb[0] + x, yy, bb[2] + dz]); }
-    k.b('metal').setColor('#cfd3d6').tube(cable, 0.5, 5);
-    k.b('metal').tube([[bb[0] - 150, 82, bb[2] + dz], [bb[0] - 260, 38, bb[2] + dz]], 0.5, 5);
-    k.b('metal').tube([[bb[0] + 150, 82, bb[2] + dz], [bb[0] + 260, 38, bb[2] + dz]], 0.5, 5);
+    for (let i = 0; i <= 30; i++) { const x = -150 + i * 10; cable.push([bb[0] + x, cableY(x), bb[2] + dz]); }
+    wire.tube(cable, dz % 12 === 0 ? 0.38 : 0.3, 5);
+    wire.tube([[bb[0] - 150, TOP, bb[2] + dz], [bb[0] - 260, DECKY + 2, bb[2] + dz]], 0.3, 5);
+    wire.tube([[bb[0] + 150, TOP, bb[2] + dz], [bb[0] + 260, DECKY + 2, bb[2] + dz]], 0.3, 5);
+    if (hi && Math.abs(dz) === 12) for (let x = -144; x <= 144; x += 6) wire.tube([[bb[0] + x, cableY(x), bb[2] + dz], [bb[0] + x, DECKY + 1, bb[2] + dz]], 0.06, 3);
   }
+  // diagonal stays fanning out from the tower tops
+  if (hi) for (const dx of [-150, 150]) for (const dir of [-1, 1]) for (let j = 1; j <= 7; j++) for (const dz of [-12, 12]) wire.tube([[bb[0] + dx, TOP - 3, bb[2] + dz], [bb[0] + dx + dir * j * 14, DECKY + 1, bb[2] + dz]], 0.07, 3);
+
+  // ---- Manhattan Bridge upstream (ref. NYC05): steel towers with an arched portal and a deep deck truss.
+  const mb: V3 = [880, 0, -520];
+  const mblue = k.b('steelPlate').setColor('#7f93a3');
+  for (const dx of [-150, 150]) {
+    const tx = mb[0] + dx;
+    for (const dz of [-14, 14]) mblue.box(tx, 0, mb[2] + dz, 5, 98, 5);
+    const portal: V3[] = [];
+    for (let j = 0; j <= 16; j++) { const a = (j / 16) * Math.PI; portal.push([tx, 86 + Math.sin(a) * 9, mb[2] - Math.cos(a) * 14]); }
+    mblue.tube(portal, 0.9, 6);
+    for (const y of [52, 70]) mblue.box(tx, y, mb[2], 3, 2.4, 28);
+    for (const [y0, y1] of [[52, 70], [70, 86]] as [number, number][]) { mblue.tube([[tx, y0, mb[2] - 14], [tx, y1, mb[2] + 14]], 0.4, 4); mblue.tube([[tx, y0, mb[2] + 14], [tx, y1, mb[2] - 14]], 0.4, 4); }
+  }
+  mblue.box(mb[0], 40, mb[2], 520, 8, 24);
+  const mtr = k.b('metal').setColor('#6c7c89');
+  for (const dz of [-12.2, 12.2]) for (let x = -258; x < 258; x += 8) mtr.tube([[mb[0] + x, 40, mb[2] + dz], [mb[0] + x + 8, 48, mb[2] + dz]], 0.22, 4);
+  const mCableY = (x: number) => 98 - 50 * (1 - (x / 150) ** 2);
+  for (const dz of [-13, -5, 5, 13]) {
+    const cable: V3[] = [];
+    for (let i = 0; i <= 30; i++) { const x = -150 + i * 10; cable.push([mb[0] + x, mCableY(x), mb[2] + dz]); }
+    wire.tube(cable, 0.45, 5);
+    wire.tube([[mb[0] - 150, 98, mb[2] + dz], [mb[0] - 260, 48, mb[2] + dz]], 0.45, 5);
+    wire.tube([[mb[0] + 150, 98, mb[2] + dz], [mb[0] + 260, 48, mb[2] + dz]], 0.45, 5);
+    if (hi && Math.abs(dz) === 13) for (let x = -144; x <= 144; x += 8) wire.tube([[mb[0] + x, mCableY(x), mb[2] + dz], [mb[0] + x, 48, mb[2] + dz]], 0.06, 3);
+  }
+
+  // ---- Elevated subway line over the avenue (ref. NYC04): green steel columns and girders, a station
+  // with a red canopy, and a stair rising straight from the sidewalk.
+  const EL = { x: -120, z0: 190, z1: 420, y: 9 };
+  const el = k.b('steelPlate').setColor('#3f8f78');
+  for (let z = EL.z0; z <= EL.z1; z += 15) for (const side of [-1, 1]) { el.box(EL.x + side * 8.5, 0, z, 0.8, EL.y, 0.8); k.solidBox(EL.x + side * 8.5, z, 0.9, 0.9, 0, EL.y); }
+  for (const side of [-1, 1]) el.box(EL.x + side * 8.5, EL.y, (EL.z0 + EL.z1) / 2, 1.2, 1.6, EL.z1 - EL.z0 + 4);
+  for (let z = EL.z0; z <= EL.z1; z += 15) el.box(EL.x, EL.y, z, 18, 1.2, 0.8);
+  el.box(EL.x, EL.y + 1.2, (EL.z0 + EL.z1) / 2, 14, 0.5, EL.z1 - EL.z0 + 4);
+  const ST = { z0: 280, z1: 330 };
+  el.box(EL.x, EL.y + 1.7, (ST.z0 + ST.z1) / 2, 19, 0.4, ST.z1 - ST.z0);
+  for (let z = ST.z0; z <= ST.z1; z += 10) for (const side of [-1, 1]) el.box(EL.x + side * 9, EL.y + 2.1, z, 0.3, 3.6, 0.3);
+  for (const side of [-1, 1]) k.b('base').setColor('#a23a35').with(trs([EL.x + side * 6.5, EL.y + 5.7, (ST.z0 + ST.z1) / 2], [0, 0, side * 0.22]), () => k.b('base').box(0, 0, 0, 6.5, 0.25, ST.z1 - ST.z0));
+  // the stair from the east sidewalk up to the platform, with railings and globe lamps at its foot
+  const stairX = EL.x + 12.2, footZ = ST.z0 - 24;
+  for (let i = 0; i < 24; i++) { const y = (i + 1) * (EL.y + 1.9) / 24; k.b('concrete').setColor('#b9b6ad').box(stairX, y - 0.25, footZ + i, 2.6, 0.25, 1); }
+  for (const side of [-1, 1]) { el.tube([[stairX + side * 1.4, 1.1, footZ], [stairX + side * 1.4, EL.y + 3, footZ + 24]], 0.07, 4); for (let i = 0; i <= 24; i += 6) el.box(stairX + side * 1.4, (i * (EL.y + 1.9)) / 24, footZ + i, 0.12, 1.1, 0.12); }
+  el.box(stairX, 0, footZ + 23, 3, EL.y + 1.9, 0.5);
+  k.b('base').setColor('#e0b52b').box(stairX, 0, footZ - 0.1, 2.6, 0.06, 0.5);
+  for (const side of [-1, 1]) { el.cyl(stairX + side * 1.6, 0, footZ - 0.4, 0.12, 0.1, 3, 6); k.b('globe', { kind: 'unlit', color: hexLin('#66e08f'), castShadow: false }).sphere(stairX + side * 1.6, 3.35, footZ - 0.4, 0.45, 10); }
+  k.solidBox(stairX, footZ + 12, 3, 24, 0, EL.y);
 
   // ---- Data desk (newspaper building), subway entrance, Trial Hall
   k.block(DESK[0], DESK[2], 90, 50, 70, 'stone', { floor: 4 });
   const sign = paintSign('THE CITY DATA DESK', { bg: '#14161a', fg: '#f4f1ea', w: 512, h: 96 });
   k.b('deskSign', { map: sign, kind: 'unlit', castShadow: false }).box(DESK[0], 60, DESK[2] + 25.4, 60, 7, 0.4);
-  const rail = k.b('base').setColor('#2f6b4f');
-  rail.box(SUB[0] - 4, 0, SUB[2], 0.4, 1.4, 12);
-  rail.box(SUB[0] + 4, 0, SUB[2], 0.4, 1.4, 12);
-  rail.box(SUB[0], 0, SUB[2] - 6, 8, 1.4, 0.4);
-  for (const dx of [-4, 4]) { rail.cyl(SUB[0] + dx, 0, SUB[2] + 6, 0.2, 0.2, 3.5, 6); k.b('globe', { kind: 'unlit', color: hexLin('#66e08f'), castShadow: false }).sphere(SUB[0] + dx, 3.9, SUB[2] + 6, 0.6, 10); }
-  k.b('base').setColor('#2a2d31').box(SUB[0], 0.02, SUB[2], 7.6, 0.05, 11.6);
+  // Street-level subway entrance (ref. NYC03 sidewalk scale and globe lamp, NYC04 green ironwork).
+  const rail = k.b('steelPlate').setColor('#3f8f78');
+  for (const [x, z, w, d] of [[SUB[0] - 4, SUB[2], 0.12, 12], [SUB[0] + 4, SUB[2], 0.12, 12], [SUB[0], SUB[2] - 6, 8, 0.12]] as [number, number, number, number][]) {
+    rail.box(x, 1.05, z, w + 0.1, 0.12, d + 0.1);
+    rail.box(x, 0.5, z, w, 0.08, d);
+    const n = Math.round(Math.max(w, d) / 1.5);
+    for (let i = 0; i <= n; i++) rail.box(w > d ? x - w / 2 + (i * w) / n : x, 0, w > d ? z : z - d / 2 + (i * d) / n, 0.1, 1.1, 0.1);
+  }
+  for (const dx of [-4, 4]) { rail.cyl(SUB[0] + dx, 0, SUB[2] + 6, 0.13, 0.1, 3.4, 8); k.b('globe', { kind: 'unlit', color: hexLin('#66e08f'), castShadow: false }).sphere(SUB[0] + dx, 3.75, SUB[2] + 6, 0.5, 12); }
+  const subSign = paintSign('SUBWAY', { bg: '#141414', fg: '#ffffff', w: 256, h: 64 });
+  k.b('subSign', { map: subSign, kind: 'unlit', castShadow: false }).box(SUB[0], 1.3, SUB[2] - 6.1, 4, 0.9, 0.12);
+  k.b('subStairs', { map: stairsCanvas(), spec: 0.05, castShadow: false }).setColor('#ffffff').plane(SUB[0], 0.03, SUB[2], 7.6, 11.6, 0);
   const hall = k.b('stone').setColor('#f2ede3');
   hall.box(HALL[0], 0, HALL[2], 80, 4, 50, { uvScale: 10 });
   hall.box(HALL[0], 4, HALL[2] - 6, 70, 26, 34, { uvScale: 10 });
@@ -152,4 +234,25 @@ export function buildNewYork({ r, quality, completed, headline }: CityBuildInput
     setCompleted(done) { screen.visible = hallLights.visible = done; },
     update() { /* static */ },
   };
+}
+
+/** A flat plate whose outline is given as (z, y) points, standing in the z–y plane from x0 to x0 + thick. */
+function plateZY(m: Mesher, poly: [number, number][], x0: number, thick: number) {
+  const local = poly.map(([z, y]) => [-y, z] as [number, number]);
+  m.with(trs([x0, 0, 0], [0, 0, -Math.PI / 2]), () => { m.prism(local, 0, thick); m.cap(local, 0, -1); });
+}
+
+/** Looking down a subway stair: steps fading into the dark. */
+function stairsCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#121416'; g.fillRect(0, 0, 128, 256);
+  for (let i = 0; i < 14; i++) {
+    const y = 256 - (i + 1) * 17, light = Math.max(0, 150 - i * 11);
+    g.fillStyle = `rgb(${light},${light},${light - 6})`; g.fillRect(6, y, 116, 5);
+    g.fillStyle = `rgb(${light * 0.5},${light * 0.5},${light * 0.5})`; g.fillRect(6, y + 5, 116, 12);
+  }
+  g.fillStyle = '#e0b52b'; g.fillRect(6, 246, 116, 6);
+  return c;
 }

@@ -51,7 +51,9 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   const marble = k.b('base').setColor('#efeae0');
   marble.box(metro[0], 0, metro[2], 26, 0.8, 16);
   for (let i = 0; i < 6; i++) for (const dz of [-6, 6]) marble.cyl(metro[0] - 10 + i * 4, 0.8, metro[2] + dz, 0.6, 0.6, 6.5, 10);
-  k.b('tileBand').setColor('#ffffff').box(metro[0], 7.3, metro[2], 28, 2.2, 18, { uvScale: 7 });
+  // Frieze of glazed blue ceramic courses, as on the station walls (ref. TAS03/TAS05 glaze and colour only, TAS04 marble).
+  k.b('metroTile').setColor('#ffffff').box(metro[0], 7.3, metro[2], 28, 2.2, 18, { uvScale: 4 });
+  k.b('base').setColor('#e6dccb').box(metro[0], 0.8, metro[2] - 7.6, 10, 6.5, 0.6);
   k.b('roof').box(metro[0], 9.5, metro[2], 28, 0.6, 18);
   k.b('base').setColor('#2b3036').box(metro[0], 0.81, metro[2], 8, 0.05, 6);
   const mSign = paintSign('M', { bg: '#1f5fe0', fg: '#ffffff', w: 128, h: 128 });
@@ -65,18 +67,47 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   const heraldSign = paintSign('TASHKENT HERALD', { bg: '#10233f', fg: '#ffffff', w: 512, h: 96 });
   k.b('heraldSign', { map: heraldSign, kind: 'unlit', emissive: hexLin('#0a0f1a'), castShadow: false }).box(news[0], 29, news[2] + 10, 30, 5, 0.6);
 
-  // ---- Chorsu Bazaar: turquoise dome over a round hall
+  // ---- Chorsu Bazaar (ref. TAS01 dome profile and arcade, TAS02 hall scale): a shallow ribbed dome of
+  // turquoise and blue mosaic on a ring of tall white pointed arches with glazing between them.
   const chorsu: V3 = [-250, 0, -40];
-  k.b('sandBrick').setColor('#ffffff').cyl(chorsu[0], 0, chorsu[2], 40, 40, 12, 40, { uvScale: 10 });
-  k.b('tileBand').setColor('#ffffff').cyl(chorsu[0], 12, chorsu[2], 41, 41, 3, 40, { uvScale: 8, caps: false });
-  k.b('dome').setColor('#ffffff').sphere(chorsu[0], 15, chorsu[2], 41, hi ? 40 : 24, { from: 0, to: Math.PI / 2, squashY: 0.62 });
-  k.b('gold').setColor('#ffffff').cyl(chorsu[0], 40, chorsu[2], 1.2, 0.2, 6, 8);
-  for (let i = 0; i < 8; i++) {
-    const [x, z] = polar((i / 8) * Math.PI * 2 + 0.2, 56);
-    k.b('sandBrick').cyl(chorsu[0] + x, 0, chorsu[2] + z, 9, 9, 7, 16, { uvScale: 8 });
-    k.b('dome').sphere(chorsu[0] + x, 7, chorsu[2] + z, 9, 16, { from: 0, to: Math.PI / 2, squashY: 0.8 });
+  const CR = 40, ARCH = 16, RIM = 15;
+  // the small halls sit between the mission spot (azimuth 0.9 → 0.67 rad round the dome) and its neighbours
+  const HALL_OFFSET = 0.67 + Math.PI / 6;
+  k.b('paving').setColor('#e3ddd0').cap(circlePoly(CR + 16, 48).map(([x, z]) => [chorsu[0] + x, chorsu[2] + z] as [number, number]), 0.06);
+  k.b('base').setColor('#cfc8b8').cyl(chorsu[0], 0, chorsu[2], CR + 1.5, CR + 1.5, 1.1, 48);
+  k.b('glass').setColor('#cfe2ea').cyl(chorsu[0], 1.1, chorsu[2], CR - 1.2, CR - 1.2, RIM - 1.1, 48, { uvScale: 5, caps: false });
+  k.b('concrete').setColor('#f3f1ea').cyl(chorsu[0], RIM - 1.6, chorsu[2], CR + 1.2, CR + 1.4, 1.8, 48, { caps: false });
+  k.b('chorsuDome').setColor('#ffffff').sphere(chorsu[0], RIM, chorsu[2], CR + 1.4, hi ? 48 : 28, { from: 0, to: Math.PI / 2, squashY: 0.52 });
+  // White pointed arches: each spans two piers and rises to the dome's rim.
+  const archW = k.b('concrete').setColor('#f6f4ee');
+  for (let i = 0; i < ARCH; i++) {
+    const a0 = (i / ARCH) * Math.PI * 2, a1 = ((i + 1) / ARCH) * Math.PI * 2;
+    const pts: V3[] = [];
+    for (let j = 0; j <= 12; j++) {
+      const f = j / 12, a = a0 + (a1 - a0) * f;
+      const rise = Math.pow(Math.sin(f * Math.PI), 0.42);
+      const rr = CR + 1.6 + Math.sin(f * Math.PI) * 0.9;
+      pts.push([chorsu[0] + Math.cos(a) * rr, 1.1 + rise * (RIM + 0.6), chorsu[2] + Math.sin(a) * rr]);
+    }
+    archW.tube(pts, 1.25, 7);
+    const [px, pz] = polar(a0, CR + 1.6);
+    archW.cyl(chorsu[0] + px, 0, chorsu[2] + pz, 1.7, 1.3, 2.4, 10);
+    // glazing bars inside each arch
+    for (const f of [0.3, 0.5, 0.7]) { const a = a0 + (a1 - a0) * f; const [gx, gz] = polar(a, CR - 0.9); k.b('metal').setColor('#8a9aa3').cyl(chorsu[0] + gx, 1.1, chorsu[2] + gz, 0.12, 0.12, (RIM - 1) * Math.pow(Math.sin(f * Math.PI), 0.42), 4, { caps: false }); }
   }
-  for (let i = 0; i < 10; i++) { const [x, z] = polar((i / 10) * Math.PI * 2, 75); k.b('base').setColor(['#d8433a', '#efe6d2', '#2c8fbe', '#e3a92b'][i % 4]).box(chorsu[0] + x, 0, chorsu[2] + z, 8, 3.2, 5, { rotY: -(i / 10) * Math.PI * 2 }); }
+  // Lantern ring and skylight at the crown.
+  const crown = RIM + (CR + 1.4) * 0.52;
+  k.b('concrete').setColor('#f6f4ee').cyl(chorsu[0], crown - 0.6, chorsu[2], 6.5, 5.8, 1.6, 24);
+  k.b('glass').setColor('#dfeef2').sphere(chorsu[0], crown + 1, chorsu[2], 5.6, 18, { from: 0, to: Math.PI / 2, squashY: 0.35 });
+  // Smaller domed market halls around it, in the same mosaic.
+  for (let i = 0; i < 6; i++) {
+    const [x, z] = polar((i / 6) * Math.PI * 2 + HALL_OFFSET, 60);
+    k.b('concrete').setColor('#f3f1ea').cyl(chorsu[0] + x, 0, chorsu[2] + z, 8.5, 8.5, 5.5, 18);
+    k.b('glass').setColor('#cfe2ea').cyl(chorsu[0] + x, 0.6, chorsu[2] + z, 8.7, 8.7, 3.6, 18, { caps: false, uvScale: 3 });
+    k.b('chorsuDome').sphere(chorsu[0] + x, 5.5, chorsu[2] + z, 9, 18, { from: 0, to: Math.PI / 2, squashY: 0.55 });
+  }
+  // Open stalls with coloured awnings on the approach.
+  for (let i = 0; i < 10; i++) { const [x, z] = polar((i / 10) * Math.PI * 2, 78); k.b('base').setColor(['#d8433a', '#efe6d2', '#2c8fbe', '#e3a92b'][i % 4]).box(chorsu[0] + x, 0, chorsu[2] + z, 8, 3.2, 5, { rotY: -(i / 10) * Math.PI * 2 }); }
 
   // ---- Kukeldash Madrasa: portal, corner towers, domes
   const mad: V3 = [-215, 0, 120];
@@ -141,9 +172,9 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   for (let i = 0; i <= 12; i++) { const [x, z] = polar((-78 + i * (50 / 12)) * deg, 126); k.solidCircle(x, z, 9, 64); }
   for (let i = 0; i < 6; i++) for (const dz of [-6, 6]) k.solidCircle(metro[0] - 10 + i * 4, metro[2] + dz, 0.7, 7);
   k.solidCircle(metro[0] + 16, metro[2] - 9, 0.4, 8);
-  k.solidCircle(chorsu[0], chorsu[2], 41, 40);
-  for (let i = 0; i < 8; i++) { const [x, z] = polar((i / 8) * Math.PI * 2 + 0.2, 56); k.solidCircle(chorsu[0] + x, chorsu[2] + z, 9, 16); }
-  for (let i = 0; i < 10; i++) { const [x, z] = polar((i / 10) * Math.PI * 2, 75); k.solidBox(chorsu[0] + x, chorsu[2] + z, 8, 5, -(i / 10) * Math.PI * 2, 3); }
+  k.solidCircle(chorsu[0], chorsu[2], CR + 1.6, 40);
+  for (let i = 0; i < 6; i++) { const [x, z] = polar((i / 6) * Math.PI * 2 + HALL_OFFSET, 60); k.solidCircle(chorsu[0] + x, chorsu[2] + z, 9, 12); }
+  for (let i = 0; i < 10; i++) { const [x, z] = polar((i / 10) * Math.PI * 2, 78); k.solidBox(chorsu[0] + x, chorsu[2] + z, 8, 5, -(i / 10) * Math.PI * 2, 3); }
   k.solidBox(mad[0], mad[2], 28, 7, 0, 24); k.solidBox(mad[0] - 32, mad[2] - 4, 36, 9, 0, 10); k.solidBox(mad[0] + 32, mad[2] - 4, 36, 9, 0, 10);
   for (const dx of [-15, 15]) k.solidCircle(mad[0] + dx, mad[2] + 2, 2.6, 27);
   for (let i = 0; i < 3; i++) { const [x, z] = polar((i / 3) * Math.PI * 2 + 0.5, 34); k.solidCircle(tv[0] + x, tv[2] + z, 3, 40); }
@@ -160,12 +191,16 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   // Unlocked metro route (visible change)
   const routePts: V3[] = [[92, 0, 52], [40, 0, 75], [-40, 0, 72], [-125, 0, 40], [-215, 0, 50], [-250, 0, 30], [-200, 0, -200], [-160, 0, -420]];
   const route = k.route(routePts);
+  // Livery after the current Tashkent trains (ref. TAS04): white cars, blue cab ends, blue and green stripes.
   const train = k.node((m) => {
-    m.setColor('#ffffff');
+    m.setColor('#f4f6f8');
     m.box(0, 0, 0, 3.4, 3.6, 22);
     m.setColor('#1f5fe0');
-    m.box(0, 3.6, 0, 3.6, 0.6, 22.4);
-  }, { kind: 'unlit', color: hexLin('#a9e4ff'), emissive: hexLin('#1b5fd8') });
+    for (const end of [-1, 1]) m.box(0, 0, end * 11.1, 3.5, 3.6, 0.6);
+    m.box(0, 3.6, 0, 3.6, 0.35, 22.4);
+    m.setColor('#3aa0e8'); m.box(0, 1.05, 0, 3.46, 0.32, 21.4);
+    m.setColor('#2fa24f'); m.box(0, 0.75, 0, 3.46, 0.18, 21.4);
+  }, { spec: 0.5, shine: 60, emissive: hexLin('#0a1a33') });
   route.add(train);
   route.visible = completed;
   root.add(route);
