@@ -121,15 +121,16 @@ Every action above is recorded in **Settings → Audit history**, which is searc
 
 **Players → Multiplayer** controls everything students do together. Staff with player access can view it; changing settings needs player-management rights.
 
-**Features (Owner only).** Five switches, each enforced by the server — a switched-off feature disappears from the game and its requests are refused:
+**Features (Owner only).** Six switches, each enforced by the server — a switched-off feature disappears from the game and its requests are refused:
 
 | Switch | Starts | What it does |
 |---|---|---|
 | Team missions | on | Groups play a mission together: *Solve together* (everyone answers privately, then the answers are revealed, discussed and agreed) or *Split roles* (each student does a different part; in the Tashkent metro mission, one is the fare modeller and one the fact checker). |
 | Group chat | on | Text chat and quick messages inside private groups only. |
-| Car rentals | off | Students spend coins to rent a car; friends ride free. |
-| Traffic police | off | Officers at crossings warn about speeding or crashing and reset the car after three warnings in 90 seconds. Warnings never touch progress. |
-| Blaster tag arena | off | An opt-in arena and the blaster shop. Nothing in it affects SAT progress. |
+| City driving (car rentals) | off | Students spend coins at the Tashkent rental point to rent the sedan; friends ride free in separate seats. Cars ghost through each other in the city, and plazas are car-free. |
+| Driving course | off | The closed course: free course cars, slalom, braking strip and parking box, with full car-to-car contact and shared damage. Needed for **The Tashkent Braking Test** mission. |
+| Traffic police | off | Officers signal drivers to stop, warn about red lights and speeding, and guide stuck cars back to the road. Warnings never touch progress. |
+| Blaster tag arena | off | An opt-in arena with training targets, and the blaster shop. Nothing in it affects SAT progress. |
 
 Release team missions and chat first; switch on cars, police and the arena once you have tried them.
 
@@ -139,7 +140,26 @@ Release team missions and chat first; switch on cars, police and the arena once 
 
 **Ilm Coins.** Coins are separate from XP, levels and credit and are only spent in the shop. Set how many a student earns per newly credited easy, medium or hard answer, for finishing a mission (with a minimum number of scored questions), the teamwork bonus, and recovering a missed skill. Each mission run pays once. Corrections in assisted (team-corrected) answers count as practice and earn nothing extra.
 
-**Shop, cars and arena.** Edit blaster names, prices and colours (every blaster plays the same — price only changes the look), the cars (seats, price, colour, availability) and rental length, and the arena's round length, respawn time and size. If car rentals are switched off, or the server restarts (for example during an update) while cars are out, those rentals end and the coins are paid back once.
+**Shop, cars and arena.** Edit blaster names, prices and colours (every blaster plays the same — price only changes the look), the cars (seats, price, colour, availability) and the rental length (default 10 minutes). If car rentals are switched off, or the server restarts (for example during an update) while cars are out, those rentals end and the coins are paid back once.
+
+**Driving.**
+* **Handling preset:** *gentle* (top speed about 50 km/h, softer steering), *standard* (about 60 km/h; the default) or *sporty* (about 80 km/h, quicker steering).
+* **Collision intensity:** 0.5 (soft) to 1.5 (strong). Scales how much a car bounces and spins when it hits a wall, a barrier or another car (default 1). Dents are cosmetic and work the same at every setting.
+* **Course car time:** 5–60 minutes (default 15). An empty course car goes back to the bays after 20 seconds.
+* **Graphics default:** auto, low or high, for students who haven't chosen in their own settings.
+
+**Arena.**
+* **Score limit:** first team to this many tags wins, 3–50 (default 10).
+* **Round length:** 30–900 seconds (default 120).
+* **Respawn time:** 1–20 seconds (default 2).
+* **Most players in one arena:** default 8.
+
+**Preview these settings.** Before saving, an Admin or Owner can press **Preview these settings**. This opens the game in a new tab using the unsaved settings, for that staff member only:
+* every feature in the draft is available, and rentals and blasters are free;
+* nothing is charged, earned or saved (journey actions run on a throw-away copy);
+* the preview can't join student groups, and students can't join a preview group.
+
+A banner (“Staff preview — nothing is charged or saved”) shows while it is open. While a preview tab is open, the whole staff account is in preview, in every tab, so preview from a staff account rather than one that also plays as a student. Close the tab to end it; press **Save multiplayer settings** to apply them for everyone.
 
 **Coin corrections.** Find a student, see their balance and full history, and add or remove coins with a required reason. Corrections are audited. The economy summary counts real students only (no staff or test accounts).
 

@@ -13,12 +13,15 @@ import type { CityId, MissionRun, PlayerState, StepDef } from '../src/engine/typ
 import type { Actor, Content } from './content';
 import type { Db, UserRow } from './db';
 import { acceptWebSocket, type WsConn } from './ws';
+import { TASHKENT, brakingQuestions, inBox, inCourse, plausibleRun, show1, type HandlingPreset } from '../src/content/drive';
+import { ARENA, BLASTER, rayCircle, rayCover, type Team } from '../src/content/arena-layout';
 
 // ------------------------------------------------------------------ configuration
 export interface ShopItem { id: string; kind: 'blaster'; name: string; price: number; color: string; effect: 'plain' | 'trail' | 'sparkle'; enabled: boolean }
 export interface CarType { id: string; name: string; seats: number; price: number; color: string; enabled: boolean }
 export interface MpConfig {
-  features: { coop: boolean; chat: boolean; rentals: boolean; police: boolean; arena: boolean };
+  /** rentals = city driving; course = the closed course with car-to-car contact. */
+  features: { coop: boolean; chat: boolean; rentals: boolean; police: boolean; arena: boolean; course: boolean };
   groupSize: number;
   inviteHours: number;
   chatRetentionDays: number;
@@ -28,11 +31,12 @@ export interface MpConfig {
   shop: ShopItem[];
   cars: CarType[];
   rentalMinutes: number;
-  arena: { roundSeconds: number; respawnSeconds: number; maxPlayers: number };
+  arena: { roundSeconds: number; respawnSeconds: number; maxPlayers: number; scoreLimit: number };
+  drive: { handling: HandlingPreset; intensity: number; courseCarMinutes: number; graphicsDefault: 'auto' | 'low' | 'high' };
 }
 export const DEFAULT_MP_CONFIG: MpConfig = {
   // Co-op and chat can go live first; the optional activities stay off until the Owner turns them on.
-  features: { coop: true, chat: true, rentals: false, police: false, arena: false },
+  features: { coop: true, chat: true, rentals: false, police: false, arena: false, course: false },
   groupSize: 4,
   inviteHours: 24,
   chatRetentionDays: 30,
@@ -44,12 +48,11 @@ export const DEFAULT_MP_CONFIG: MpConfig = {
     { id: 'blaster-comet', kind: 'blaster', name: 'Comet blaster', price: 25, color: '#ff7a2f', effect: 'trail', enabled: true },
     { id: 'blaster-aurora', kind: 'blaster', name: 'Aurora blaster', price: 40, color: '#a55cff', effect: 'sparkle', enabled: true },
   ],
-  cars: [
-    { id: 'compact', name: 'City compact', seats: 2, price: 15, color: '#e63946', enabled: true },
-    { id: 'van', name: 'Family van', seats: 4, price: 25, color: '#2a9d8f', enabled: true },
-  ],
+  // One convincing rental sedan first (driver plus three passengers).
+  cars: [{ id: 'sedan', name: 'Rental sedan', seats: 4, price: 15, color: '#d7263d', enabled: true }],
   rentalMinutes: 10,
-  arena: { roundSeconds: 120, respawnSeconds: 2, maxPlayers: 8 },
+  arena: { roundSeconds: 120, respawnSeconds: 2, maxPlayers: 8, scoreLimit: 10 },
+  drive: { handling: 'standard', intensity: 1, courseCarMinutes: 15, graphicsDefault: 'auto' },
 };
 
 export const QUICK_MESSAGES: Record<string, string> = {
@@ -88,9 +91,10 @@ export interface Session {
   together: Record<string, TogetherState>; gates: Record<string, GateState>;
   progress: Record<string, { step: number; of: number }>; completed: string[];
 }
-interface CarLive { rentalId: string; ownerId: string; type: string; name: string; color: string; seats: (string | null)[]; city: string; x: number; z: number; h: number; s: number; endsAt: number; groupId: string | null }
-interface ArenaPlayer { x: number; z: number; h: number; alive: boolean; respawnAt: number; tags: number; tagged: number; blaster: string; color: string }
-interface ArenaLive { id: string; groupId: string; state: 'waiting' | 'playing' | 'ended'; startsAt: number; endsAt: number; players: Map<string, ArenaPlayer> }
+interface Damage { front: number; rear: number; left: number; right: number }
+interface CarLive { rentalId: string; ownerId: string; type: string; name: string; color: string; seats: (string | null)[]; city: string; x: number; z: number; h: number; s: number; st: number; f: number; endsAt: number; groupId: string | null; kind: 'rental' | 'course'; damage: Damage; lastImpactAt: number; lastRecoverAt: number; impacts: { by: string; other?: string; at: number; id: string }[]; emptySince?: number }
+interface ArenaPlayer { x: number; z: number; h: number; alive: boolean; respawnAt: number; tags: number; tagged: number; blaster: string; color: string; team: Team; energy: number; lastE: number; lastShot: number; sids: Set<string>; away: number; practice: number }
+interface ArenaLive { id: string; groupId: string; state: 'waiting' | 'playing' | 'ended'; startsAt: number; endsAt: number; players: Map<string, ArenaPlayer>; score: Record<Team, number>; winner: Team | 'draw' | null }
 interface Live {
   id: string; code: string; hostId: string; maxSize: number; inviteExpiresAt: number;
   members: string[]; ready: Set<string>;
@@ -116,6 +120,8 @@ export function createMultiplayer(deps: MpDeps) {
   const raw = content.db;
   raw.exec(`
     CREATE TABLE IF NOT EXISTS mp_profiles (user_id TEXT PRIMARY KEY, appearance TEXT, nameplate TEXT NOT NULL DEFAULT 'display', updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS brake_tests (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS mp_generated (key TEXT PRIMARY KEY, user_id TEXT NOT NULL, qid TEXT NOT NULL, stem TEXT NOT NULL, answer TEXT NOT NULL, accepted TEXT NOT NULL, work TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS mp_groups (id TEXT PRIMARY KEY, code TEXT NOT NULL, host_id TEXT NOT NULL, max_size INTEGER NOT NULL, created_at INTEGER NOT NULL, invite_expires_at INTEGER NOT NULL, closed_at INTEGER, session TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS mp_groups_code ON mp_groups(code) WHERE closed_at IS NULL;
     CREATE TABLE IF NOT EXISTS mp_members (group_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at INTEGER NOT NULL, left_at INTEGER, removed_by TEXT, PRIMARY KEY (group_id, user_id, joined_at));
@@ -141,7 +147,13 @@ export function createMultiplayer(deps: MpDeps) {
   function loadConfig(): MpConfig {
     const r = raw.prepare("SELECT value AS v FROM meta WHERE key = 'mp_config'").get() as { v: string } | undefined;
     if (!r) return structuredClone(DEFAULT_MP_CONFIG);
-    try { const c = JSON.parse(r.v) as Partial<MpConfig>; return { ...structuredClone(DEFAULT_MP_CONFIG), ...c, features: { ...DEFAULT_MP_CONFIG.features, ...c.features }, coins: { ...DEFAULT_MP_CONFIG.coins, ...c.coins }, arena: { ...DEFAULT_MP_CONFIG.arena, ...c.arena } }; } catch { return structuredClone(DEFAULT_MP_CONFIG); }
+    try {
+      const c = JSON.parse(r.v) as Partial<MpConfig>;
+      const out = { ...structuredClone(DEFAULT_MP_CONFIG), ...c, features: { ...DEFAULT_MP_CONFIG.features, ...c.features }, coins: { ...DEFAULT_MP_CONFIG.coins, ...c.coins }, arena: { ...DEFAULT_MP_CONFIG.arena, ...c.arena }, drive: { ...DEFAULT_MP_CONFIG.drive, ...c.drive } };
+      // The first fleet (compact and van) is replaced by the rental sedan unless staff have edited it.
+      if (out.cars.every((x) => ['compact', 'van'].includes(x.id))) out.cars = structuredClone(DEFAULT_MP_CONFIG.cars);
+      return out;
+    } catch { return structuredClone(DEFAULT_MP_CONFIG); }
   }
   function saveConfig(c: MpConfig) {
     raw.prepare("INSERT INTO meta(key, value) VALUES('mp_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(c));
@@ -153,9 +165,14 @@ export function createMultiplayer(deps: MpDeps) {
       const r = raw.prepare('SELECT price FROM mp_rentals WHERE id = ?').get(car.rentalId) as { price: number } | undefined;
       if (r && r.price > 0) ledger(car.ownerId, r.price, 'shop.refund', `refund:${car.rentalId}`, { rentalId: car.rentalId, carId: car.type, reason: 'Car rentals were switched off.' });
     }
-    broadcastAll({ t: 'features', features: publicFeatures() });
+    for (const c0 of conns.values()) c0.ws.send({ t: 'features', features: publicFeatures(cfgFor(c0.uid), previewUsers.has(c0.uid)) });
   }
-  const publicFeatures = () => ({ ...config.features, quick: QUICK_MESSAGES, groupSize: config.groupSize });
+  // Staff preview: an Admin or Owner tries draft settings on their own connection. Nothing they rent or
+  // buy touches coins, and their preview group is closed to students (and vice versa).
+  const previewUsers = new Set<string>();
+  const previewCfg = new Map<string, MpConfig>();
+  const cfgFor = (uid: string) => (previewUsers.has(uid) ? previewCfg.get(uid) ?? config : config);
+  const publicFeatures = (c: MpConfig = config, preview = false) => ({ ...c.features, quick: QUICK_MESSAGES, groupSize: c.groupSize, handling: c.drive.handling, intensity: c.drive.intensity, graphicsDefault: c.drive.graphicsDefault, scoreLimit: c.arena.scoreLimit, preview });
 
   // ---------------------------------------------------------------- identity
   const userCache = new Map<string, { at: number; u: UserRow | undefined }>();
@@ -226,7 +243,6 @@ export function createMultiplayer(deps: MpDeps) {
   const cars = new Map<string, CarLive>();
   const online = (uid: string) => (byUser.get(uid)?.size ?? 0) > 0;
   const sendUser = (uid: string, msg: unknown) => { for (const c of byUser.get(uid) ?? []) c.ws.send(msg); };
-  const broadcastAll = (msg: unknown) => { for (const c of conns.values()) c.ws.send(msg); };
   const toGroup = (g: Live, msg: unknown, except?: string) => { for (const uid of g.members) if (uid !== except) for (const c of byUser.get(uid) ?? []) if (c.groupId === g.id) c.ws.send(msg); };
 
   function activeGroupOf(uid: string): string | null {
@@ -331,11 +347,13 @@ export function createMultiplayer(deps: MpDeps) {
     return { status: 200, body: { groupId: id, code } };
   }
   function joinGroup(uid: string, codeIn: string): Res {
+    if (previewUsers.has(uid)) return { status: 403, body: { error: 'A staff preview can’t join student groups — create a group in the preview instead.' } };
     const code = codeIn.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     const r = raw.prepare('SELECT id, invite_expires_at FROM mp_groups WHERE code = ? AND closed_at IS NULL').get(code) as { id: string; invite_expires_at: number } | undefined;
     if (!r) return { status: 404, body: { error: 'That invite code doesn’t match an open group. Check it with your friend.' } };
     if (r.invite_expires_at < now()) return { status: 410, body: { error: 'This invite has expired. Ask the host for a new code.' } };
     const g = getLive(r.id)!;
+    if (previewUsers.has(g.hostId)) return { status: 403, body: { error: 'That is a staff preview group.' } };
     if (g.members.includes(uid)) { attachConns(uid, g); pushGroup(g); return { status: 200, body: { groupId: g.id, code: g.code } }; }
     if (g.members.length >= g.maxSize) return { status: 409, body: { error: `This group is full (${g.maxSize} students).` } };
     const prev = activeGroupOf(uid);
@@ -627,7 +645,99 @@ export function createMultiplayer(deps: MpDeps) {
     return { g, s: g.session };
   }
   /** Blocks client actions that would skip the team: answering a shared question early, or finishing before the gates open. */
+  // ---------------------------------------------------------------- the braking test
+  interface BrakeRec { driver: string; driverName: string; speedKmh: number; distanceM: number; durationS: number; at: number }
+  interface BrakeTest { key: string; participants: string[]; drivers: [string, string]; runIds: Record<string, string>; runs: BrakeRec[]; pending: BrakeRec | null; done: boolean }
+  function brakeTest(uid: string, s: PlayerState, runId: string): BrakeTest | null {
+    const run = s.runs[runId];
+    if (!run || run.missionId !== 'tk-brake' || !run.steps.some((x) => x.kind === 'braking')) return null;
+    const key = run.coop ? `session:${run.coop.session}` : `solo:${uid}:${runId}`;
+    const row = raw.prepare('SELECT data FROM brake_tests WHERE key = ?').get(key) as { data: string } | undefined;
+    if (row) return JSON.parse(row.data) as BrakeTest;
+    // A team takes turns (first participant drives first); a student alone does both runs.
+    let participants = [uid], runIds: Record<string, string> = { [uid]: runId };
+    if (run.coop) {
+      const g = getLive(run.coop.group);
+      const sess = g?.session?.id === run.coop.session ? g.session : null;
+      if (sess) { participants = sess.participants.filter((p) => !sess.dropped.includes(p)); runIds = { ...sess.runIds }; }
+    }
+    const t: BrakeTest = { key, participants, drivers: participants.length >= 2 ? [participants[0], participants[1]] : [uid, uid], runIds, runs: [], pending: null, done: false };
+    saveBrake(t);
+    return t;
+  }
+  const saveBrake = (t: BrakeTest) => raw.prepare('INSERT INTO brake_tests(key, data, updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at').run(t.key, JSON.stringify(t), now());
+  const brakeView = (t: BrakeTest) => ({ key: t.key, participants: t.participants.map((p) => ({ id: p, name: nameOf(p) })), drivers: t.drivers, runs: t.runs.map((r) => ({ ...r, speed: show1(r.speedKmh), distance: show1(r.distanceM) })), pending: t.pending ? { ...t.pending, speed: show1(t.pending.speedKmh), distance: show1(t.pending.distanceM) } : null, done: t.done });
+  const pushBrake = (t: BrakeTest) => { for (const p of t.participants) sendUser(p, { t: 'brake.state', runId: t.runIds[p], state: brakeView(t) }); };
+  function brakeMessage(uid: string, m: Record<string, unknown>) {
+    const s = deps.loadState(uid, now());
+    const t = brakeTest(uid, s, String(m.runId ?? ''));
+    if (!t) return { error: 'This is not a braking-test mission.' };
+    const i = t.runs.length;
+    switch (m.t) {
+      case 'brake.get': sendUser(uid, { t: 'brake.state', runId: t.runIds[uid], state: brakeView(t) }); return {};
+      case 'brake.run': {
+        if (t.done) return {};
+        if (t.drivers[i] !== uid) return { error: `${nameOf(t.drivers[i])} drives this run.` };
+        // The run must come from a course car this student is driving, on the course.
+        const car = [...cars.values()].find((c) => c.seats[0] === uid);
+        if (!car || car.kind !== 'course' || !inCourse(car.x, car.z)) return { error: 'Drive a course car on the braking strip.' };
+        const speedKmh = Number(m.speedKmh), distanceM = Number(m.distanceM), durationS = Number(m.durationS);
+        const bad = plausibleRun(speedKmh, distanceM, durationS);
+        if (bad) return { error: bad };
+        t.pending = { driver: uid, driverName: nameOf(uid), speedKmh, distanceM, durationS, at: now() };
+        saveBrake(t); pushBrake(t);
+        return {};
+      }
+      case 'brake.record': {
+        // The recorder (the other student; or the driver when alone) writes the reading into the table.
+        const recorder = t.participants.length >= 2 ? t.participants.find((p) => p !== t.drivers[i]) : uid;
+        if (recorder !== uid) return { error: `${nameOf(recorder ?? '')} records this run.` };
+        if (!t.pending) return { error: 'No run to record yet.' };
+        t.runs.push(t.pending); t.pending = null;
+        if (t.runs.length >= 2) {
+          t.done = true;
+          // Questions name drivers by display name (never an account id).
+          const qs = brakingQuestions({ ...t.runs[0], driver: t.runs[0].driverName }, { ...t.runs[1], driver: t.runs[1].driverName });
+          for (const p of t.participants) {
+            const rid = t.runIds[p];
+            if (!rid) continue;
+            for (const q of qs) raw.prepare('INSERT OR REPLACE INTO mp_generated(key, user_id, qid, stem, answer, accepted, work, created_at) VALUES(?,?,?,?,?,?,?,?)').run(`${p}:${rid}:q-${q.qid}`, p, q.qid, q.stem, q.answer, JSON.stringify(q.accepted), q.work, now());
+          }
+        }
+        saveBrake(t); pushBrake(t);
+        return {};
+      }
+      case 'brake.retry': if (t.participants.includes(uid)) { t.pending = null; saveBrake(t); pushBrake(t); } return {};
+      default: return { error: 'Unknown braking-test action.' };
+    }
+  }
+  const generatedFor = (uid: string, runId: string, stepId: string) => raw.prepare('SELECT qid, stem, answer, accepted, work FROM mp_generated WHERE key = ?').get(`${uid}:${runId}:${stepId}`) as { qid: string; stem: string; answer: string; accepted: string; work: string } | undefined;
+  /** Grading context for a generated question: the same bank, with this student's own stem and key. */
+  function gradeCtx<C extends { bank: { get(id: string): unknown; list(): unknown[] } }>(uid: string, s: PlayerState, action: Action, ctx: C): C {
+    if (action.type !== 'submitAnswer' && action.type !== 'revealSolution') return ctx;
+    const run = s.runs[action.runId];
+    const step = run?.steps.find((x) => x.id === action.stepId);
+    if (!run || step?.kind !== 'question' || !step.generated) return ctx;
+    const g = generatedFor(uid, run.id, step.id);
+    const base = ctx.bank.get(step.qid) as Record<string, unknown> | undefined;
+    if (!g || !base) return ctx;
+    const q = { ...base, stem: g.stem, answer: { kind: 'numeric', accepted: JSON.parse(g.accepted) }, explanation: { ...(base.explanation as Record<string, string>), en: `${g.work} ${(base.explanation as Record<string, string>).en}` } };
+    const bank = ctx.bank;
+    return { ...ctx, bank: { ...bank, get: (id: string) => (id === step.qid ? q : bank.get(id)), list: () => bank.list() } };
+  }
+
   function checkAction(uid: string, s: PlayerState, action: Action): string | null {
+    // Braking test: the measured runs come first, and generated questions need their numbers.
+    if (action.type === 'saveStep' || action.type === 'completeMission' || action.type === 'submitAnswer') {
+      const run = s.runs[action.runId];
+      const bi = run?.steps.findIndex((x) => x.kind === 'braking') ?? -1;
+      if (run && bi >= 0) {
+        const t = brakeTest(uid, s, run.id);
+        const past = action.type === 'saveStep' ? action.stepIndex > bi : true;
+        if (past && !t?.done) return 'Record both braking runs first.';
+        if (action.type === 'submitAnswer') { const st = run.steps.find((x) => x.id === action.stepId); if (st?.kind === 'question' && st.generated && !generatedFor(uid, run.id, st.id)) return 'Record both braking runs first.'; }
+      }
+    }
     if (action.type === 'startMission' && ('steps' in action || 'coop' in action)) return 'Team missions are started from the group lobby.';
     if (action.type !== 'submitAnswer' && action.type !== 'completeMission' && action.type !== 'revealSolution') return null;
     const run = s.runs[action.runId];
@@ -664,7 +774,7 @@ export function createMultiplayer(deps: MpDeps) {
   // ---------------------------------------------------------------- shop, rentals, cars
   const inventory = (uid: string) => (raw.prepare('SELECT item_id, acquired_at FROM coin_inventory WHERE user_id = ?').all(uid) as { item_id: string; acquired_at: number }[]);
   const activeRental = (uid: string) => raw.prepare('SELECT * FROM mp_rentals WHERE user_id = ? AND ended_at IS NULL AND ends_at > ?').get(uid, now()) as { id: string; car_type: string; ends_at: number; city: string } | undefined;
-  const carView = (c: CarLive) => ({ rentalId: c.rentalId, ownerId: c.ownerId, ownerName: nameOf(c.ownerId), type: c.type, name: c.name, color: c.color, seats: c.seats.map((u) => (u ? { id: u, name: nameOf(u) } : null)), city: c.city, x: c.x, z: c.z, h: c.h, endsAt: c.endsAt });
+  const carView = (c: CarLive) => ({ rentalId: c.rentalId, ownerId: c.ownerId, ownerName: nameOf(c.ownerId), type: c.type, name: c.name, color: c.color, seats: c.seats.map((u) => (u ? { id: u, name: nameOf(u) } : null)), city: c.city, x: c.x, z: c.z, h: c.h, endsAt: c.endsAt, kind: c.kind, damage: c.damage, parked: !c.seats[0] });
   function carAudience(c: CarLive): string[] { if (c.groupId) { const g = getLive(c.groupId); if (g) return g.members; } return [c.ownerId]; }
   const pushCar = (c: CarLive) => { for (const uid of carAudience(c)) sendUser(uid, { t: 'car', car: carView(c) }); };
   function endCar(c: CarLive, reason: string) {
@@ -672,7 +782,13 @@ export function createMultiplayer(deps: MpDeps) {
     raw.prepare('UPDATE mp_rentals SET ended_at = ? WHERE id = ? AND ended_at IS NULL').run(now(), c.rentalId);
     for (const uid of carAudience(c)) sendUser(uid, { t: 'car.end', rentalId: c.rentalId, reason, occupants: c.seats.filter(Boolean) });
   }
-  setInterval(() => { for (const c of [...cars.values()]) if (c.endsAt <= now()) endCar(c, 'The rental time is up — everyone is back on foot at a safe spot.'); }, 2000).unref();
+  setInterval(() => {
+    for (const c of [...cars.values()]) {
+      if (c.endsAt <= now()) { endCar(c, 'The rental time is up — everyone is back on foot at a safe spot.'); continue; }
+      // An empty course car is returned after 20 seconds, so it never blocks the strip or the slalom.
+      if (c.kind === 'course') { if (c.seats.some(Boolean)) c.emptySince = 0; else if (!c.emptySince) c.emptySince = now(); else if (now() - c.emptySince > 20_000) endCar(c, 'The empty course car went back to the bays.'); }
+    }
+  }, 2000).unref();
   // Cars live in memory. If the server restarted (an update, say) while a rental was running, the car is gone:
   // close the rental so the student can rent again, and give the coins back once if time was left.
   for (const r of raw.prepare('SELECT id, user_id, ends_at, price, car_type FROM mp_rentals WHERE ended_at IS NULL').all() as { id: string; user_id: string; ends_at: number; price: number; car_type: string }[]) {
@@ -680,10 +796,12 @@ export function createMultiplayer(deps: MpDeps) {
     if (r.ends_at > now() && r.price > 0) ledger(r.user_id, r.price, 'shop.refund', `refund:${r.id}`, { rentalId: r.id, carId: r.car_type, reason: 'The game was updated while your car was out.' });
   }
 
-  function buy(uid: string, itemId: string, requestId: string): Res {
-    if (!config.features.arena) return { status: 403, body: { error: 'The blaster shop is closed right now.' } };
-    const item = config.shop.find((i) => i.id === itemId && i.enabled);
+  function buy(uid: string, itemId: string, requestId: string, preview = false): Res {
+    const cf = cfgFor(uid);
+    if (!cf.features.arena) return { status: 403, body: { error: 'The blaster shop is closed right now.' } };
+    const item = cf.shop.find((i) => i.id === itemId && i.enabled);
     if (!item) return { status: 404, body: { error: 'That item isn’t in the shop.' } };
+    if (preview || previewUsers.has(uid)) return { status: 200, body: { ok: true, balance: balanceOf(uid), repeated: false, item, preview: true } };
     if (!/^[\w-]{8,64}$/.test(requestId)) return { status: 400, body: { error: 'Bad request id.' } };
     const ref = `buy:${uid}:${requestId}`;
     const prev = raw.prepare('SELECT 1 FROM coin_ledger WHERE ref = ?').get(ref);
@@ -697,17 +815,20 @@ export function createMultiplayer(deps: MpDeps) {
     if (!out.ok) return { status: 402, body: { error: out.error, balance: out.balance } };
     return { status: 200, body: { ok: true, balance: out.balance, repeated: out.repeated, item } };
   }
-  function rent(uid: string, carId: string, requestId: string, city: string): Res {
-    if (!config.features.rentals) return { status: 403, body: { error: 'Car rentals are switched off right now.' } };
-    const type = config.cars.find((c) => c.id === carId && c.enabled);
+  function rent(uid: string, carId: string, requestId: string, city: string, preview = false): Res {
+    const cf = cfgFor(uid);
+    const free = preview || previewUsers.has(uid);
+    if (!cf.features.rentals) return { status: 403, body: { error: 'Car rentals are switched off right now.' } };
+    const type = cf.cars.find((c) => c.id === carId && c.enabled);
     if (!type) return { status: 404, body: { error: 'That car isn’t available.' } };
     if (!/^[\w-]{8,64}$/.test(requestId)) return { status: 400, body: { error: 'Bad request id.' } };
     const ref = `rent:${uid}:${requestId}`;
     const existing = raw.prepare('SELECT id FROM mp_rentals WHERE ref = ?').get(ref) as { id: string } | undefined;
     if (existing) { const c = cars.get(existing.id); return { status: 200, body: { ok: true, repeated: true, balance: balanceOf(uid), car: c ? carView(c) : null } }; }
     if (activeRental(uid)) return { status: 409, body: { error: 'You already have a car out. Return it first.' } };
-    const id = randomUUID(), t = now(), ends = t + config.rentalMinutes * 60_000;
-    const out = tx(() => {
+    const id = randomUUID(), t = now(), ends = t + cf.rentalMinutes * 60_000;
+    if (free && [...cars.values()].some((c) => c.ownerId === uid && c.kind === 'rental')) return { status: 409, body: { error: 'You already have a car out. Return it first.' } };
+    const out = free ? { ok: true as const, balance: balanceOf(uid), repeated: false } : tx(() => {
       const r = ledger(uid, -type.price, 'shop.rent', ref, { carId, name: type.name, price: type.price, minutes: config.rentalMinutes });
       if (!r.ok) return r;
       raw.prepare('INSERT INTO mp_rentals(id, user_id, group_id, car_type, city, started_at, ends_at, ref, price) VALUES(?,?,?,?,?,?,?,?,?)').run(id, uid, activeGroupOf(uid), carId, city, t, ends, ref, type.price);
@@ -715,13 +836,49 @@ export function createMultiplayer(deps: MpDeps) {
     });
     if (!out.ok) return { status: 402, body: { error: out.error, balance: out.balance } };
     const me = [...(byUser.get(uid) ?? [])].find((c) => c.pos)?.pos;
-    const car: CarLive = { rentalId: id, ownerId: uid, type: carId, name: type.name, color: type.color, seats: Array(type.seats).fill(null), city, x: (me?.x ?? 0) + 3, z: (me?.z ?? 0) + 3, h: me?.h ?? 0, s: 0, endsAt: ends, groupId: activeGroupOf(uid) };
+    // In Tashkent the car waits in a free bay at the rental point by the metro; elsewhere, next to the student.
+    const bay = city === 'tashkent' ? freeSpot(TASHKENT.rentalBays, city) : null;
+    const car: CarLive = { rentalId: id, ownerId: uid, type: carId, name: type.name, color: type.color, seats: Array(type.seats).fill(null), city, x: bay?.x ?? (me?.x ?? 0) + 3, z: bay?.z ?? (me?.z ?? 0) + 3, h: bay?.h ?? me?.h ?? 0, s: 0, st: 0, f: 0, endsAt: ends, groupId: activeGroupOf(uid), kind: 'rental', damage: { front: 0, rear: 0, left: 0, right: 0 }, lastImpactAt: 0, lastRecoverAt: 0, impacts: [] };
     car.seats[0] = uid;
     cars.set(id, car);
     pushCar(car);
     return { status: 200, body: { ok: true, balance: out.balance, car: carView(car) } };
   }
+  const freeSpot = (spots: { x: number; z: number; h: number }[], city: string) => spots.find((sp) => ![...cars.values()].some((c) => c.city === city && Math.hypot(c.x - sp.x, c.z - sp.z) < 3)) ?? null;
+  /** A free car for the closed course (no coins): one per student, it stays on the course. */
+  function courseCar(uid: string): { error?: string; car?: ReturnType<typeof carView> } {
+    if (!cfgFor(uid).features.course) return { error: 'The driving course is closed right now.' };
+    const mine = [...cars.values()].find((c) => c.kind === 'course' && c.ownerId === uid);
+    if (mine) return { car: carView(mine) };
+    if ([...cars.values()].some((c) => c.seats.includes(uid))) return { error: 'Get out of the car you are in first.' };
+    const spot = freeSpot(TASHKENT.course.spawns, 'tashkent');
+    if (!spot) return { error: 'All course cars are out. Try again in a moment.' };
+    const t = now();
+    const car: CarLive = { rentalId: `course-${randomUUID()}`, ownerId: uid, type: 'sedan', name: 'Course car', color: '#f2a516', seats: [null, null, null, null], city: 'tashkent', x: spot.x, z: spot.z, h: spot.h, s: 0, st: 0, f: 0, endsAt: t + config.drive.courseCarMinutes * 60_000, groupId: activeGroupOf(uid), kind: 'course', damage: { front: 0, rear: 0, left: 0, right: 0 }, lastImpactAt: 0, lastRecoverAt: 0, impacts: [] };
+    car.seats[0] = uid;
+    cars.set(car.rentalId, car);
+    pushCar(car);
+    return { car: carView(car) };
+  }
+  // Cosmetic damage fades: one level every 45 s without a new knock.
+  setInterval(() => {
+    for (const c of cars.values()) {
+      if (now() - c.lastImpactAt < 45_000) continue;
+      const d = c.damage;
+      if (d.front + d.rear + d.left + d.right === 0) continue;
+      for (const k of ['front', 'rear', 'left', 'right'] as const) d[k] = Math.max(0, d[k] - 1);
+      c.lastImpactAt = now() - 30_000;
+      pushCar(c);
+    }
+  }, 5000).unref();
+  /** Which side of car c faces the point (x, z). */
+  const sideToward = (c: CarLive, x: number, z: number): keyof Damage => {
+    const dx = x - c.x, dz = z - c.z, s0 = Math.sin(c.h), c0 = Math.cos(c.h);
+    const lf = dx * s0 + dz * c0, lr = dx * c0 - dz * s0;
+    return Math.abs(lf) / 2.3 > Math.abs(lr) / 0.92 ? (lf > 0 ? 'front' : 'rear') : (lr > 0 ? 'right' : 'left');
+  };
   function carMessage(uid: string, m: Record<string, unknown>) {
+    if (m.t === 'car.course') return courseCar(uid);
     const c = cars.get(String(m.rentalId ?? ''));
     if (!c) return { error: 'That car is no longer here.' };
     const inGroup = c.groupId ? isMember(c.groupId, uid) : c.ownerId === uid;
@@ -729,10 +886,12 @@ export function createMultiplayer(deps: MpDeps) {
     switch (m.t) {
       case 'car.pose': {
         if (c.seats[0] !== uid) return { error: 'Only the driver steers.' };
-        const x = Number(m.x), z = Number(m.z), h = Number(m.h), s = Number(m.s);
+        const x = Number(m.x), z = Number(m.z), h = Number(m.h), s = Number(m.s), st = Number(m.st) || 0, f = (Number(m.f) || 0) & 7;
         if (![x, z, h, s].every(Number.isFinite)) return {};
-        Object.assign(c, { x, z, h, s, city: String(m.city ?? c.city) });
-        for (const u of carAudience(c)) if (u !== uid) sendUser(u, { t: 'car.pose', rentalId: c.rentalId, x, z, h, s });
+        Object.assign(c, { x, z, h, s, st, f, city: String(m.city ?? c.city) });
+        for (const u of carAudience(c)) if (u !== uid) sendUser(u, { t: 'car.pose', rentalId: c.rentalId, x, z, h, s, st, f });
+        // Course cars stay inside the course: driving out through the gate hands the car back.
+        if (c.kind === 'course' && !inBox({ ...TASHKENT.course.bounds, hw: TASHKENT.course.bounds.hw + 2, hd: TASHKENT.course.bounds.hd + 6 }, x, z)) endCar(c, 'Course cars stay on the course — you’re back on foot at the gate.');
         return {};
       }
       case 'car.enter': {
@@ -750,9 +909,11 @@ export function createMultiplayer(deps: MpDeps) {
         return {};
       }
       case 'car.drive': {
-        // The renter can always take the wheel back when it is free.
+        // One driver at a time: whoever's request arrives first gets the seat. The renter can take a free
+        // wheel; a passenger can when the renter is offline (a dropped driver) or it's a course car.
         if (c.seats[0] && c.seats[0] !== uid) return { error: `${nameOf(c.seats[0])} is driving.` };
         if (c.ownerId !== uid && !c.seats.includes(uid)) return { error: 'Get in first.' };
+        if (c.ownerId !== uid && c.kind === 'rental' && online(c.ownerId) && c.seats.includes(c.ownerId)) return { error: `${nameOf(c.ownerId)} rented this car; ask them to hand over the wheel.` };
         const i = c.seats.indexOf(uid);
         if (i > 0) c.seats[i] = null;
         c.seats[0] = uid;
@@ -774,38 +935,111 @@ export function createMultiplayer(deps: MpDeps) {
         endCar(c, `${nameOf(uid)} returned the car.`);
         return {};
       }
+      case 'car.recover': {
+        // Anyone in the car can ask; the server picks the clear spot so everyone sees the same result.
+        if (!c.seats.includes(uid)) return { error: 'Only people in the car can move it.' };
+        if (c.seats[0] && c.seats[0] !== uid && online(c.seats[0])) return { error: `${nameOf(c.seats[0])} is driving — ask them.` };
+        if (now() - c.lastRecoverAt < 4000) return { error: 'One moment — the car was just moved.' };
+        const taken = (q: { x: number; z: number }) => [...cars.values()].some((o) => o !== c && o.city === c.city && Math.hypot(o.x - q.x, o.z - q.z) < 5);
+        let spot: { x: number; z: number; h: number } | null = null;
+        const A = TASHKENT.area;
+        if (c.city === 'tashkent' && c.x > A.minX - 60 && c.x < A.maxX + 60 && c.z > A.minZ - 60 && c.z < A.maxZ + 60) {
+          const list = (c.kind === 'course' || inCourse(c.x, c.z) ? TASHKENT.course.spawns : TASHKENT.recovery).filter((q) => !taken(q));
+          spot = list.sort((p1, p2) => Math.hypot(p1.x - c.x, p1.z - c.z) - Math.hypot(p2.x - c.x, p2.z - c.z))[0] ?? null;
+        } else {
+          const x = Number(m.x), z = Number(m.z), h = Number(m.h);
+          if ([x, z, h].every(Number.isFinite) && Math.hypot(x - c.x, z - c.z) < 150 && !taken({ x, z })) spot = { x, z, h };
+        }
+        if (!spot) return { error: 'No clear spot nearby — try moving a little first.' };
+        c.lastRecoverAt = now();
+        Object.assign(c, { x: spot.x, z: spot.z, h: spot.h, s: 0, f: 0 });
+        for (const u of carAudience(c)) sendUser(u, { t: 'car.recovered', rentalId: c.rentalId, x: spot.x, z: spot.z, h: spot.h });
+        return {};
+      }
+      case 'car.impact': {
+        // The driver's physics reports a knock; the server decides the shared outcome (damage) once per contact.
+        if (c.seats[0] !== uid) return {};
+        const strength = Math.max(0, Math.min(1, Number(m.strength) || 0));
+        const side = (['front', 'rear', 'left', 'right'] as const).find((k) => k === m.side) ?? 'front';
+        const other = typeof m.other === 'string' ? cars.get(m.other) : undefined;
+        const t = now();
+        // Both drivers report a car-to-car hit: the second report within 700 ms is the same contact.
+        if (other) {
+          const dup = c.impacts.find((e) => e.other === other.rentalId && t - e.at < 700) ?? other.impacts.find((e) => e.other === c.rentalId && t - e.at < 700);
+          if (dup) return {};
+        } else if (c.impacts.some((e) => !e.other && t - e.at < 350)) return {};
+        const id = randomUUID().slice(0, 8);
+        c.impacts = [...c.impacts.filter((e) => t - e.at < 5000), { by: uid, other: other?.rentalId, at: t, id }];
+        const level = strength >= 0.55 ? 2 : strength >= 0.3 ? 1 : 0;
+        const hits: [CarLive, keyof Damage][] = [[c, side]];
+        if (other && inCourse(c.x, c.z) && config.features.course) hits.push([other, sideToward(other, c.x, c.z)]);
+        const x = Number(m.x) || c.x, z = Number(m.z) || c.z, mat = other ? 'car' : String(m.mat ?? 'concrete').slice(0, 12);
+        for (const [car, sd] of hits) {
+          if (level) { car.damage = { ...car.damage, [sd]: Math.max(car.damage[sd], level) }; car.lastImpactAt = t; }
+          const ev = { t: 'car.impact', id, rentalId: car.rentalId, strength, mat, x, z, damage: car.damage, side: sd, by: uid, with: car === c ? other?.rentalId : c.rentalId };
+          for (const u of carAudience(car)) sendUser(u, ev);
+        }
+        return {};
+      }
       default: return { error: 'Unknown car action.' };
     }
   }
 
   // ---------------------------------------------------------------- arena
-  const SPAWNS: [number, number][] = [[-12, -12], [12, 12], [-12, 12], [12, -12], [0, -18], [0, 18], [-18, 0], [18, 0]];
-  const arenaView = (a: ArenaLive) => ({ id: a.id, state: a.state, startsAt: a.startsAt, endsAt: a.endsAt, players: [...a.players.entries()].map(([id, p]) => ({ id, name: nameOf(id), alive: p.alive, tags: p.tags, tagged: p.tagged, blaster: p.blaster, color: p.color })) });
+  try { raw.exec('ALTER TABLE mp_profiles ADD COLUMN arena_practice INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
+  const practiceOf = (uid: string) => (raw.prepare('SELECT arena_practice AS n FROM mp_profiles WHERE user_id = ?').get(uid) as { n: number } | undefined)?.n ?? 0;
+  const arenaView = (a: ArenaLive) => ({ id: a.id, state: a.state, startsAt: a.startsAt, endsAt: a.endsAt, score: a.score, scoreLimit: config.arena.scoreLimit, winner: a.winner, players: [...a.players.entries()].map(([id, p]) => ({ id, name: nameOf(id), alive: p.alive && !p.away, away: !!p.away, tags: p.tags, tagged: p.tagged, blaster: p.blaster, color: p.color, team: p.team })) });
   const toArena = (a: ArenaLive, msg: unknown, except?: string) => { for (const uid of a.players.keys()) if (uid !== except) sendUser(uid, msg); };
+  const spawnFor = (a: ArenaLive, team: Team) => { const list = ARENA.spawns[team]; const used = [...a.players.values()].filter((q) => q.team === team).length; return list[used % list.length]; };
+  function startRound(a: ArenaLive) {
+    a.state = 'playing'; a.startsAt = now(); a.endsAt = now() + config.arena.roundSeconds * 1000; a.score = { A: 0, B: 0 }; a.winner = null;
+    for (const [id, p] of a.players) { p.tags = 0; p.tagged = 0; p.alive = true; p.energy = BLASTER.energyMax; const sp = spawnFor(a, p.team); p.x = sp[0]; p.z = sp[1]; sendUser(id, { t: 'arena.respawn', uid: id, x: sp[0], z: sp[1] }); }
+  }
+  function finishRound(g: Live, a: ArenaLive) {
+    a.state = 'ended';
+    a.winner = a.score.A === a.score.B ? 'draw' : a.score.A > a.score.B ? 'A' : 'B';
+    raw.prepare('INSERT OR REPLACE INTO mp_arena_results(id, group_id, ended_at, scores) VALUES(?,?,?,?)').run(a.id, g.id, now(), JSON.stringify(arenaView(a)));
+    toArena(a, { t: 'arena', arena: arenaView(a) });
+  }
   function endArena(g: Live, reason = 'The match ended.') {
     const a = g.arena;
     if (!a) return;
-    raw.prepare('INSERT OR REPLACE INTO mp_arena_results(id, group_id, ended_at, scores) VALUES(?,?,?,?)').run(a.id, g.id, now(), JSON.stringify(arenaView(a).players));
+    raw.prepare('INSERT OR REPLACE INTO mp_arena_results(id, group_id, ended_at, scores) VALUES(?,?,?,?)').run(a.id, g.id, now(), JSON.stringify(arenaView(a)));
     toArena(a, { t: 'arena.closed', reason, final: arenaView(a) });
     g.arena = null;
     pushGroup(g);
   }
   function arenaMessage(g: Live, uid: string, m: Record<string, unknown>) {
-    if (!config.features.arena) return { error: 'The arena is closed right now.' };
+    if (!cfgFor(uid).features.arena) return { error: 'The arena is closed right now.' };
     const a = g.arena;
     switch (m.t) {
       case 'arena.join': {
-        const owned = inventory(uid).map((i) => i.item_id);
+        const owned = previewUsers.has(uid) ? config.shop.map((i) => i.id) : inventory(uid).map((i) => i.item_id);
         const pick = config.shop.find((i) => i.id === m.blaster && owned.includes(i.id)) ?? config.shop.find((i) => owned.includes(i.id));
         if (!pick) return { error: 'Buy a blaster in the shop first (with coins you earned).' };
-        const arena = a ?? (g.arena = { id: randomUUID(), groupId: g.id, state: 'waiting', startsAt: 0, endsAt: 0, players: new Map() });
+        const arena = a ?? (g.arena = { id: randomUUID(), groupId: g.id, state: 'waiting', startsAt: 0, endsAt: 0, players: new Map(), score: { A: 0, B: 0 }, winner: null });
+        if (arena.players.has(uid)) return {};
         if (arena.players.size >= config.arena.maxPlayers) return { error: 'The arena is full.' };
-        const sp = SPAWNS[arena.players.size % SPAWNS.length];
-        arena.players.set(uid, { x: sp[0], z: sp[1], h: 0, alive: true, respawnAt: 0, tags: 0, tagged: 0, blaster: pick.id, color: pick.color });
-        if (arena.state !== 'playing' && arena.players.size >= 2) { arena.state = 'playing'; arena.startsAt = now(); arena.endsAt = now() + config.arena.roundSeconds * 1000; for (const p of arena.players.values()) { p.tags = 0; p.tagged = 0; p.alive = true; } }
-        sendUser(uid, { t: 'arena.joined', spawn: { x: sp[0], z: sp[1] } });
+        // Teams stay even: join the smaller side.
+        const nA = [...arena.players.values()].filter((q) => q.team === 'A').length;
+        const team: Team = nA <= arena.players.size - nA ? 'A' : 'B';
+        const sp = spawnFor(arena, team);
+        arena.players.set(uid, { x: sp[0], z: sp[1], h: team === 'A' ? Math.PI / 2 : -Math.PI / 2, alive: true, respawnAt: 0, tags: 0, tagged: 0, blaster: pick.id, color: pick.color, team, energy: BLASTER.energyMax, lastE: now(), lastShot: 0, sids: new Set(), away: 0, practice: practiceOf(uid) });
+        const teams = new Set([...arena.players.values()].map((q) => q.team));
+        if (arena.state !== 'playing' && teams.size === 2) startRound(arena);
+        sendUser(uid, { t: 'arena.joined', spawn: { x: sp[0], z: sp[1] }, team, practice: practiceOf(uid) });
         toArena(arena, { t: 'arena', arena: arenaView(arena) });
         pushGroup(g);
+        return {};
+      }
+      case 'arena.resume': {
+        // Back after a dropped connection during a round: same team and score, a fresh spawn.
+        const p = a?.players.get(uid);
+        if (!a || !p) return { error: 'You are not in the arena any more.' };
+        p.away = 0; p.alive = true;
+        const sp = spawnFor(a, p.team); p.x = sp[0]; p.z = sp[1];
+        sendUser(uid, { t: 'arena.joined', spawn: { x: sp[0], z: sp[1] }, team: p.team, practice: p.practice, resumed: true });
+        toArena(a, { t: 'arena', arena: arenaView(a) });
         return {};
       }
       case 'arena.leave': {
@@ -813,13 +1047,12 @@ export function createMultiplayer(deps: MpDeps) {
         if (!a || !a.players.has(uid)) { sendUser(uid, { t: 'arena.closed', reason: 'You left the arena.' }); return {}; }
         a.players.delete(uid);
         sendUser(uid, { t: 'arena.closed', reason: 'You left the arena.' });
-        if (a.players.size === 0) endArena(g); else { toArena(a, { t: 'arena', arena: arenaView(a) }); pushGroup(g); }
+        if (a.players.size === 0) endArena(g); else { if (new Set([...a.players.values()].map((q) => q.team)).size < 2 && a.state === 'playing') finishRound(g, a); toArena(a, { t: 'arena', arena: arenaView(a) }); pushGroup(g); }
         return {};
       }
       case 'arena.again': {
-        if (!a || a.state === 'playing' || a.players.size < 2) return { error: 'A new round needs at least two players.' };
-        a.state = 'playing'; a.startsAt = now(); a.endsAt = now() + config.arena.roundSeconds * 1000;
-        for (const p of a.players.values()) { p.tags = 0; p.tagged = 0; p.alive = true; }
+        if (!a || a.state === 'playing' || new Set([...a.players.values()].map((q) => q.team)).size < 2) return { error: 'A new round needs a player on each team.' };
+        startRound(a);
         toArena(a, { t: 'arena', arena: arenaView(a) });
         return {};
       }
@@ -827,33 +1060,50 @@ export function createMultiplayer(deps: MpDeps) {
         const p = a?.players.get(uid);
         if (!a || !p) return {};
         const x = Number(m.x), z = Number(m.z), h = Number(m.h);
-        if (![x, z, h].every(Number.isFinite) || Math.abs(x) > 60 || Math.abs(z) > 60) return {};
+        if (![x, z, h].every(Number.isFinite) || Math.abs(x) > ARENA.half || Math.abs(z) > ARENA.half) return {};
         p.x = x; p.z = z; p.h = h;
         toArena(a, { t: 'arena.pos', uid, x, z, h, s: Number(m.s) || 0 }, uid);
         return {};
       }
       case 'arena.fire': {
         const p = a?.players.get(uid);
-        if (!a || !p || a.state !== 'playing' || !p.alive) return {};
-        const conn = [...(byUser.get(uid) ?? [])][0];
-        // Every blaster fires at the same rate and range: buying a pricier one changes only its look.
-        if (conn && now() - conn.lastFire < 450) return {};
-        if (conn) conn.lastFire = now();
-        const ox = p.x, oz = p.z, h = Number(m.h);
+        if (!a || !p || !p.alive || p.away) return {};
+        // Each pulse carries an id from the shooter: a resent pulse is never counted twice.
+        const sid = String(m.sid ?? '').slice(0, 64);
+        if (!sid || p.sids.has(sid)) return {};
+        p.sids.add(sid);
+        if (p.sids.size > 120) p.sids = new Set([...p.sids].slice(-60));
+        const t = now();
+        p.energy = Math.min(BLASTER.energyMax, p.energy + ((t - p.lastE) / 1000) * BLASTER.regen); p.lastE = t;
+        if (p.energy < BLASTER.cost || t - p.lastShot < BLASTER.minGap * 1000) { sendUser(uid, { t: 'arena.denied', sid, energy: Math.floor(p.energy) }); return {}; }
+        p.energy -= BLASTER.cost; p.lastShot = t;
+        const h = Number(m.h);
         if (!Number.isFinite(h)) return {};
-        const dx = Math.sin(h), dz = Math.cos(h);
-        let hit: string | null = null, best = 40;
-        for (const [id, q] of a.players) {
-          if (id === uid || !q.alive) continue;
-          const rx = q.x - ox, rz = q.z - oz, along = rx * dx + rz * dz;
-          if (along < 0 || along > best) continue;
-          if (Math.abs(rx * dz - rz * dx) <= 0.9) { hit = id; best = along; }
+        // What the pulse meets first: cover (all materials stop it), an opposing player, or a training target.
+        const wall = rayCover(p.x, p.z, h, BLASTER.range);
+        let dist = wall?.dist ?? BLASTER.range, kind: string = wall?.mat ?? 'none', hit: string | null = null, target: string | null = null;
+        if (a.state === 'playing') for (const [id, q] of a.players) {
+          if (id === uid || q.team === p.team || !q.alive || q.away) continue;
+          const d = rayCircle(p.x, p.z, h, q.x, q.z, BLASTER.playerR, BLASTER.range);
+          if (d !== null && d < dist) { dist = d; kind = 'player'; hit = id; target = null; }
         }
-        toArena(a, { t: 'arena.shot', from: uid, x: ox, z: oz, h, color: p.color, effect: config.shop.find((i) => i.id === p.blaster)?.effect ?? 'plain', hit, dist: hit ? best : 40 });
+        for (const tg of ARENA.targets) {
+          const d = rayCircle(p.x, p.z, h, tg.x, tg.z, BLASTER.targetR, BLASTER.range);
+          if (d !== null && d < dist) { dist = d; kind = 'target'; target = tg.id; hit = null; }
+        }
+        const impact = { x: p.x + Math.sin(h) * dist, z: p.z + Math.cos(h) * dist, kind };
+        toArena(a, { t: 'arena.shot', sid, from: uid, x: p.x, z: p.z, h, dist, hit, target, impact, team: p.team, color: p.color, effect: config.shop.find((i) => i.id === p.blaster)?.effect ?? 'plain', energy: Math.floor(p.energy) });
         if (hit) {
           const q = a.players.get(hit)!;
-          q.alive = false; q.respawnAt = now() + config.arena.respawnSeconds * 1000; q.tagged++; p.tags++;
-          toArena(a, { t: 'arena', arena: arenaView(a) });
+          q.alive = false; q.respawnAt = t + config.arena.respawnSeconds * 1000; q.tagged++; p.tags++;
+          a.score[p.team]++;
+          if (a.score[p.team] >= config.arena.scoreLimit) finishRound(g, a);
+          else toArena(a, { t: 'arena', arena: arenaView(a) });
+        }
+        if (target) {
+          p.practice++;
+          raw.prepare('UPDATE mp_profiles SET arena_practice = arena_practice + 1 WHERE user_id = ?').run(uid);
+          sendUser(uid, { t: 'arena.practice', count: p.practice });
         }
         return {};
       }
@@ -864,13 +1114,23 @@ export function createMultiplayer(deps: MpDeps) {
     for (const g of live.values()) {
       const a = g.arena;
       if (!a) continue;
-      for (const [id, p] of a.players) if (!p.alive && p.respawnAt <= now()) {
-        const sp = SPAWNS[Math.floor(Math.random() * SPAWNS.length)];
-        p.alive = true; p.x = sp[0]; p.z = sp[1];
-        toArena(a, { t: 'arena.respawn', uid: id, x: sp[0], z: sp[1] });
-        toArena(a, { t: 'arena', arena: arenaView(a) });
+      for (const [id, p] of a.players) {
+        // A dropped connection keeps its place for 20 seconds, then leaves the arena.
+        if (p.away && now() - p.away > 20_000) {
+          a.players.delete(id);
+          if (!a.players.size) { endArena(g); break; }
+          if (a.state === 'playing' && new Set([...a.players.values()].map((q) => q.team)).size < 2) finishRound(g, a);
+          toArena(a, { t: 'arena', arena: arenaView(a) });
+          continue;
+        }
+        if (!p.alive && !p.away && p.respawnAt <= now()) {
+          const sp = spawnFor(a, p.team);
+          p.alive = true; p.x = sp[0]; p.z = sp[1];
+          toArena(a, { t: 'arena.respawn', uid: id, x: sp[0], z: sp[1] });
+          toArena(a, { t: 'arena', arena: arenaView(a) });
+        }
       }
-      if (a.state === 'playing' && a.endsAt <= now()) { a.state = 'ended'; toArena(a, { t: 'arena', arena: arenaView(a) }); raw.prepare('INSERT OR REPLACE INTO mp_arena_results(id, group_id, ended_at, scores) VALUES(?,?,?,?)').run(a.id, g.id, now(), JSON.stringify(arenaView(a).players)); }
+      if (g.arena && a.state === 'playing' && a.endsAt <= now()) finishRound(g, a);
     }
   }, 500).unref();
 
@@ -883,6 +1143,8 @@ export function createMultiplayer(deps: MpDeps) {
     if (!user || user.must_change_password) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
     const ws = acceptWebSocket(req, socket, head);
     if (!ws) return;
+    const wantPreview = new URL(req.url ?? '/', 'http://local').searchParams.get('preview') === '1' && (user.role === 'admin' || user.role === 'owner');
+    if (wantPreview) previewUsers.add(user.id);
     const conn: Conn = { ws, uid: user.id, groupId: null, lastPos: 0, lastFire: 0 };
     conns.set(ws.id, conn);
     let set = byUser.get(user.id);
@@ -891,7 +1153,7 @@ export function createMultiplayer(deps: MpDeps) {
     const gid = activeGroupOf(user.id);
     const g = gid ? getLive(gid) : null;
     const gw = activeGroupOf(user.id) ? live.get(activeGroupOf(user.id)!) : null;
-    ws.send({ t: 'welcome', you: user.id, features: publicFeatures(), coins: balanceOf(user.id), inArena: !!gw?.arena?.players.has(user.id) });
+    ws.send({ t: 'welcome', you: user.id, features: publicFeatures(cfgFor(user.id), previewUsers.has(user.id)), coins: balanceOf(user.id), inArena: !!gw?.arena?.players.has(user.id) });
     if (g) {
       if (g.hostAwayTimer && g.hostId === user.id) { clearTimeout(g.hostAwayTimer); g.hostAwayTimer = null; }
       attachConns(user.id, g);
@@ -920,6 +1182,7 @@ export function createMultiplayer(deps: MpDeps) {
         return;
       }
       if (m.t.startsWith('car.')) return reply(carMessage(uid, m));
+      if (m.t.startsWith('brake.')) return reply(brakeMessage(uid, m));
       if (!memberOk) return reply({ error: 'You are not in a group.' });
       const gg = gNow!;
       switch (m.t) {
@@ -992,6 +1255,7 @@ export function createMultiplayer(deps: MpDeps) {
       set!.delete(conn);
       if (set!.size) return;
       byUser.delete(user.id);
+      previewUsers.delete(user.id);
       const gid2 = activeGroupOf(user.id);
       const g2 = gid2 ? live.get(gid2) : null;
       if (g2) {
@@ -1002,24 +1266,25 @@ export function createMultiplayer(deps: MpDeps) {
           const next = g2.members.find((m2) => m2 !== user.id && online(m2));
           if (!online(user.id) && next) { setHost(g2, next); pushGroup(g2); }
         }, 15_000);
-        if (g2.arena?.players.has(user.id)) { g2.arena.players.delete(user.id); if (!g2.arena.players.size) endArena(g2); else toArena(g2.arena, { t: 'arena', arena: arenaView(g2.arena) }); }
+        // In the arena: keep the place (and team score) for a short while in case they reconnect.
+        const ap = g2.arena?.players.get(user.id);
+        if (g2.arena && ap) { ap.away = now(); ap.alive = false; toArena(g2.arena, { t: 'arena', arena: arenaView(g2.arena) }); }
       }
-      // A driver who drops out: the car parks and passengers are set down at a safe point.
+      // A driver who drops out: the car stops where it is and the passengers stay aboard. They can take the
+      // wheel, return to the road or get out; the rental time keeps running as normal.
       setTimeout(() => {
         if (online(user.id)) return;
         for (const c of cars.values()) if (c.seats[0] === user.id) {
-          c.seats[0] = null;
-          const riders = c.seats.filter((u): u is string => !!u);
-          c.seats = c.seats.map(() => null);
-          for (const u of carAudience(c)) sendUser(u, { t: 'car.end', rentalId: c.rentalId, reason: 'The driver disconnected — you’re back on foot at a safe spot.', occupants: riders, parked: true });
+          c.seats[0] = null; c.s = 0; c.f = 0;
+          for (const u of carAudience(c)) { sendUser(u, { t: 'car.pose', rentalId: c.rentalId, x: c.x, z: c.z, h: c.h, s: 0, st: 0, f: 0 }); if (c.seats.includes(u)) sendUser(u, { t: 'toast', text: `${nameOf(user.id)} lost connection. The car has stopped — you can take the wheel, return to the road or get out.` }); }
           pushCar(c);
         }
-      }, 10_000);
+      }, 6_000);
     });
   }
 
   // ---------------------------------------------------------------- HTTP (game)
-  async function handle(method: string, path: string, user: UserRow, b: Record<string, unknown>): Promise<Res | null> {
+  async function handle(method: string, path: string, user: UserRow, b: Record<string, unknown>, preview = false): Promise<Res | null> {
     if (!path.startsWith('/api/mp/')) return null;
     const uid = user.id;
     if (path === '/api/mp/profile' && method === 'GET') {
@@ -1053,8 +1318,13 @@ export function createMultiplayer(deps: MpDeps) {
       const r = activeRental(uid);
       return { status: 200, body: { coins: balanceOf(uid), items: config.features.arena ? config.shop.filter((i) => i.enabled) : [], cars: config.features.rentals ? config.cars.filter((c) => c.enabled) : [], rentalMinutes: config.rentalMinutes, owned: inventory(uid).map((i) => i.item_id), rental: r ? { id: r.id, carType: r.car_type, endsAt: r.ends_at } : null, features: publicFeatures() } };
     }
-    if (path === '/api/mp/shop/buy' && method === 'POST') return buy(uid, String(b.itemId ?? ''), String(b.requestId ?? ''));
-    if (path === '/api/mp/shop/rent' && method === 'POST') return rent(uid, String(b.carId ?? ''), String(b.requestId ?? ''), String(b.city ?? 'tashkent'));
+    if (path === '/api/mp/shop/buy' && method === 'POST') return buy(uid, String(b.itemId ?? ''), String(b.requestId ?? ''), preview);
+    if (path === '/api/mp/shop/rent' && method === 'POST') return rent(uid, String(b.carId ?? ''), String(b.requestId ?? ''), String(b.city ?? 'tashkent'), preview);
+    if (path === '/api/mp/generated' && method === 'GET') {
+      const g = generatedFor(user.id, String(b.runId ?? ''), String(b.stepId ?? ''));
+      if (!g) return { status: 404, body: { error: 'Record both braking runs first.' } };
+      return { status: 200, body: { qid: g.qid, stem: g.stem } };
+    }
     if (path === '/api/mp/ledger' && method === 'GET') {
       const rows = raw.prepare('SELECT id, delta, balance_after, kind, detail, at FROM coin_ledger WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(uid) as { id: number; delta: number; balance_after: number; kind: string; detail: string; at: number }[];
       return { status: 200, body: { coins: balanceOf(uid), entries: rows.map((r) => ({ ...r, detail: JSON.parse(r.detail) })) } };
@@ -1067,6 +1337,7 @@ export function createMultiplayer(deps: MpDeps) {
   function adminAudit(actor: Actor, action: string, target: { type?: string; id?: string }, details: Record<string, unknown>, reason?: string) { content.audit(actor, action, target, details, reason); }
   const admin = {
     config: () => config,
+    setPreview: (staffId: string, c: MpConfig) => { previewCfg.set(staffId, c); },
     saveConfig: (c: MpConfig, actor: Actor) => { const before = config; saveConfig(c); adminAudit(actor, 'mp.config', { type: 'mp' }, { before, after: c }); },
     reports: (status: string) => (raw.prepare(`SELECT * FROM mp_reports ${status === 'all' ? '' : 'WHERE status = ?'} ORDER BY id DESC LIMIT 200`).all(...(status === 'all' ? [] : [status])) as Record<string, unknown>[]).map((r) => ({ ...r, context: JSON.parse(String(r.context)), reporterName: nameOf(String(r.reporter_id)), reportedName: r.reported_id ? nameOf(String(r.reported_id)) : null })),
     handleReport(id: number, action: string, note: string, actor: Actor): Res {
@@ -1096,6 +1367,6 @@ export function createMultiplayer(deps: MpDeps) {
     economy: () => raw.prepare("SELECT kind, COUNT(*) AS n, SUM(delta) AS total FROM coin_ledger l JOIN users u ON u.id = l.user_id WHERE u.is_test = 0 AND u.role = 'player' GROUP BY kind").all(),
   };
 
-  return { onUpgrade, handle, checkAction, afterAction, admin, features: () => config.features };
+  return { onUpgrade, handle, checkAction, afterAction, gradeCtx, admin, features: () => config.features };
 }
 export type Multiplayer = ReturnType<typeof createMultiplayer>;

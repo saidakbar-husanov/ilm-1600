@@ -52,6 +52,8 @@ export function createApp(opts: ServerOptions = {}) {
   };
   setInterval(() => db.purgeSessions(Date.now()), 3600_000).unref();
 
+  /** Staff previews: in-memory copies of their journey that are thrown away. */
+  const sandbox = new Map<string, PlayerState>();
   const loadState = (userId: string, now: number, tz?: string): PlayerState => {
     const raw = db.getState(userId);
     const s = raw ? normalizeState(JSON.parse(raw), now) : null;
@@ -193,8 +195,11 @@ export function createApp(opts: ServerOptions = {}) {
       db.deleteUser(user.id);
       return json(res, 200, { ok: true }, { 'set-cookie': cookie('', 0) });
     }
+    // Staff preview (x-ilm-preview from an Admin or Owner): play against a copy of their state that is never saved.
+    const preview = req.headers['x-ilm-preview'] === '1' && (user.role === 'admin' || user.role === 'owner');
+    const stateFor = (t: number) => { if (!preview) return loadState(user.id, t); let sb = sandbox.get(user.id); if (!sb) sandbox.set(user.id, (sb = structuredClone(loadState(user.id, t)))); return structuredClone(sb); };
     if (path === '/api/journey/state' && req.method === 'GET') {
-      return json(res, 200, await serial(user.id, () => loadState(user.id, now)));
+      return json(res, 200, await serial(user.id, () => stateFor(now)));
     }
     if (path === '/api/journey/action' && req.method === 'POST') {
       if (!actionLimit.allow(user.id, now)) return json(res, 429, { error: 'Slow down a little.' });
@@ -204,13 +209,15 @@ export function createApp(opts: ServerOptions = {}) {
       if (action.type === 'vocabAnswer' && !content.live.vocab.some((v) => v.id === action.itemId)) return json(res, 400, { error: 'That word is not in the game.' });
       const out = await serial(user.id, () => {
         const t = Date.now();
-        const s = loadState(user.id, t);
+        const s = stateFor(t);
         const before = { unlocks: s.unlocks.length, completed: s.completedMissions.length };
         // Team missions: shared questions go through the team, and nobody finishes before the team's results are in.
         const blocked = mp.checkAction(user.id, s, action);
         if (blocked) return { state: s, result: { ok: false as const, error: blocked } };
         // Graded against the release the mission run started with (see content.ctxFor).
-        const r = applyAction(s, action, content.ctxFor(s, action as { type: string; runId?: string }, t));
+        // Generated questions (the braking test) are graded with this student's own key.
+        const r = applyAction(s, action, mp.gradeCtx(user.id, s, action, content.ctxFor(s, action as { type: string; runId?: string }, t)));
+        if (preview) { sandbox.set(user.id, structuredClone(r.state)); return { state: r.state, result: r.result }; }
         if (r.state !== s) db.putState(user.id, JSON.stringify(r.state), t);
         logActionEvents(user.id, user.is_test === 1, action, r.state, r.result, before, t);
         // Ilm Coins for a finished mission (once per run; separate from XP and credit).
@@ -221,8 +228,8 @@ export function createApp(opts: ServerOptions = {}) {
       return json(res, 200, out);
     }
     if (path.startsWith('/api/mp/')) {
-      const b = req.method === 'POST' ? await body(req) : {};
-      const r = await mp.handle(req.method ?? 'GET', path, user, b);
+      const b = req.method === 'POST' ? await body(req) : Object.fromEntries(new URL(req.url ?? '/', 'http://local').searchParams);
+      const r = await mp.handle(req.method ?? 'GET', path, user, b, preview);
       if (r) return json(res, r.status, r.body);
     }
     // Journey analytics from the game: screens entered and asset problems. Missions are logged above.

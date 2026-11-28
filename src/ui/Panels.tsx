@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { type PlacePhoto } from '../content/photos';
 import { PhotoCredits, PhotoThumb, PhotoViewer } from './Photos';
 import { CITIES, CITY_BY_ID, MISSIONS } from '../content/cities';
@@ -352,7 +352,16 @@ export function MeSheet({ state, store, user, onSignOut, onChangeCharacter, onCl
             <label>Reduced motion <select value={state.settings.reducedMotion} onChange={(e) => set({ reducedMotion: e.target.value as 'auto' })}><option value="auto">Follow device</option><option value="on">On</option><option value="off">Off</option></select></label>
             <label>Light map mode (no 3D) <select value={state.settings.liteMode} onChange={(e) => set({ liteMode: e.target.value as 'auto' })}><option value="auto">Automatic</option><option value="on">On</option><option value="off">Off</option></select></label>
             <label>Text size <select value={state.settings.textScale} onChange={(e) => set({ textScale: +e.target.value as 1 })}><option value={1}>Standard</option><option value={1.15}>Large</option><option value={1.3}>Extra large</option></select></label>
-            <p className="fine">Mentor dialogue is always shown as text (there is no audio), with Skip and Replay on every scene.</p>
+            <label>Graphics <select aria-label="Graphics" value={state.settings.graphics ?? 'auto'} onChange={(e) => set({ graphics: e.target.value as 'auto' })}><option value="auto">Automatic</option><option value="low">Low (smoother on older phones)</option><option value="high">High</option></select></label>
+            <label className="chk"><input type="checkbox" checked={!!state.settings.reducedCamera} onChange={(e) => set({ reducedCamera: e.target.checked })} /> Steady driving camera (no shake or speed zoom)</label>
+            <label className="chk"><input type="checkbox" checked={!!state.settings.reducedFlash} onChange={(e) => set({ reducedFlash: e.target.checked })} /> Reduce flashes in the arena</label>
+            <label className="chk"><input type="checkbox" checked={!!state.settings.showFps} onChange={(e) => set({ showFps: e.target.checked })} /> Show frame rate</label>
+            <p className="fine">Mentor dialogue is always shown as text, with Skip and Replay on every scene. Cars, the arena and the city have sound.</p>
+          </fieldset>
+          <fieldset><legend>Sound</legend>
+            {([['volVehicles', 'Vehicles', 80], ['volArena', 'Arena effects', 80], ['volAmbience', 'City ambience', 50], ['volUi', 'Interface sounds', 70]] as const).map(([k, label, def]) => (
+              <VolumeSlider key={k} label={label} value={state.settings[k] ?? def} onCommit={(v) => set({ [k]: v })} />
+            ))}
           </fieldset>
           <fieldset><legend>Your character</legend>
             <div className="row"><strong>{STUDENT_BY_ID.get(state.settings.character as 'ruxshona')?.name ?? 'Not chosen'}</strong><button className="btn" onClick={onChangeCharacter}>Change character</button></div>
@@ -396,5 +405,16 @@ export function Intro({ state, store, player, onStart, onDismiss }: { state: Pla
         <button className="link" onClick={onDismiss}>Look around first</button>
       </div>
     </div>
+  );
+}
+
+/** A volume slider that previews locally while dragging and saves once when released. */
+function VolumeSlider({ label, value, onCommit }: { label: string; value: number; onCommit: (v: number) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => { if (v !== value) onCommit(v); };
+  return (
+    <label className="vol">{label} <input type="range" min={0} max={100} step={5} aria-label={`${label} volume`} value={v}
+      onChange={(e) => setV(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} /> <span className="fine">{v}%</span></label>
   );
 }

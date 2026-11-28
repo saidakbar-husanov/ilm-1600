@@ -118,6 +118,7 @@ export function CarPanel({ mp, rentalId, touch, onExit }: { mp: MpClient; rental
   useMp(mp);
   const car = mp.allCars().find((c) => c.rentalId === rentalId);
   const [now, setNow] = useState(Date.now());
+  const [open, setOpen] = useState(false);
   const start = useRef(Date.now());
   useEffect(() => { const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, []);
   if (!car) return null;
@@ -127,11 +128,17 @@ export function CarPanel({ mp, rentalId, touch, onExit }: { mp: MpClient; rental
   const passengers = car.seats.slice(1).filter((x): x is { id: string; name: string } => !!x);
   const left = Math.max(0, Math.round((car.endsAt - now) / 1000));
   const act = async (m: Record<string, unknown>) => { const r = await mp.request({ ...m, rentalId }); if (!r.ok) toast(r.error); };
+  // Touch screens: one line until opened, so the road stays visible.
+  if (touch && !open) return (
+    <button className="car-panel touch mini" onClick={() => setOpen(true)} aria-expanded={false} aria-label={`${car.name}: ${Math.floor(left / 60)} minutes left, ${car.seats.filter(Boolean).length} of ${car.seats.length} seats. Show seats and options.`}>
+      <strong>{car.name}</strong> · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} · {car.seats.filter(Boolean).length}/{car.seats.length} seats ▾
+    </button>
+  );
   return (
     <div className={`car-panel ${touch ? 'touch' : ''}`} role="region" aria-label="Car">
-      <p><strong>{car.name}</strong> · <span className="fine">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left · {Math.round((now - start.current) / 1000)} s driving</span></p>
+      <p><strong>{car.name}</strong> · <span className="fine">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left · {Math.round((now - start.current) / 1000)} s driving</span>{touch && <button className="btn ghost sm" onClick={() => setOpen(false)} aria-label="Hide car details">▴</button>}</p>
       <ul className="plain seats">{car.seats.map((s2, i) => <li key={i} className={s2 ? '' : 'empty'}>{i === 0 ? 'Driver' : `Seat ${i + 1}`}: {s2 ? (s2.id === me ? 'You' : s2.name) : 'free'}</li>)}</ul>
-      {driver && <p className="fine car-hint">{touch ? 'Joystick: up to drive, sideways to steer.' : 'W/S to drive, A/D to steer, Shift for faster.'} Slow down near crossings — officers are watching.</p>}
+      {driver && <p className="fine car-hint">Slow down near crossings — officers are watching.</p>}
       <div className="row">
         <button className="btn sm" onClick={async () => { await act({ t: 'car.exit' }); onExit(); }}>Get out</button>
         {!driver && owner && !car.seats[0] && <button className="btn sm" onClick={() => act({ t: 'car.drive' })}>Drive</button>}

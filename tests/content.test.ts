@@ -103,3 +103,45 @@ test('the Tashkent opening mission counts as an active day and opens the metro r
   assert.deepEqual(done.state.activeDays, ['2026-11-26']);
   assert.ok(Object.values(done.state.reviews).some((r) => r.skill === 'linear-inequalities' && r.status === 'open'));
 });
+
+test('an update adds new built-in missions and questions to an existing database, once, without touching staff edits', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createContent } = await import('../server/content');
+  const file = join(mkdtempSync(join(tmpdir(), 'ilm-mig-')), 'old.db');
+  const qid = buildBank().all.at(-1)!.id;
+  // An install made before 'tk-brake' and the last question existed: take them out of the tables and the live release.
+  let db = new DatabaseSync(file);
+  let c = createContent(db);
+  const releasesBefore = () => (db.prepare('SELECT COUNT(*) AS n FROM releases').get() as { n: number }).n;
+  db.prepare('DELETE FROM missions WHERE id = ?').run('tk-brake'); db.prepare('DELETE FROM mission_versions WHERE mission_id = ?').run('tk-brake');
+  db.prepare('DELETE FROM questions WHERE id = ?').run(qid); db.prepare('DELETE FROM question_versions WHERE question_id = ?').run(qid);
+  const active = c.activeId()!;
+  const snap = JSON.parse((db.prepare('SELECT snapshot FROM releases WHERE id = ?').get(active) as { snapshot: string }).snapshot);
+  delete snap.m['tk-brake']; delete snap.q[qid];
+  db.prepare('UPDATE releases SET snapshot = ? WHERE id = ?').run(JSON.stringify(snap), active);
+  // a staff edit to an existing mission must survive the update
+  const edited = { ...MISSIONS.find((m) => m.id === 'tk-quest-math')!, title: 'Edited by staff' };
+  const ed = c.saveMission(edited, { actor: null });
+  const s2 = JSON.parse((db.prepare('SELECT snapshot FROM releases WHERE id = ?').get(active) as { snapshot: string }).snapshot);
+  s2.m['tk-quest-math'] = ed.version;
+  db.prepare('UPDATE releases SET snapshot = ? WHERE id = ?').run(JSON.stringify(s2), active);
+  const n0 = releasesBefore();
+  db.close();
+  // restart after the update
+  db = new DatabaseSync(file);
+  c = createContent(db);
+  const now = JSON.parse((db.prepare('SELECT snapshot, kind FROM releases WHERE id = ?').get(c.activeId()!) as { snapshot: string }).snapshot);
+  assert.equal(releasesBefore(), n0 + 1, 'one migration release');
+  assert.ok(now.m['tk-brake'] && now.q[qid], 'the new mission and question are live');
+  assert.ok(c.missionRow('tk-brake') && c.questionRow(qid));
+  assert.equal(now.m['tk-quest-math'], ed.version, 'the staff edit is still the live version');
+  db.close();
+  // a second restart adds nothing
+  db = new DatabaseSync(file);
+  c = createContent(db);
+  assert.equal(releasesBefore(), n0 + 1, 'no second migration release');
+  db.close();
+});

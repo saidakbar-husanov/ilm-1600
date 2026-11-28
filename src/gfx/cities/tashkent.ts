@@ -2,6 +2,8 @@ import { hexLin, trs, type V3 } from '../math3d';
 import { makeEnv, Node } from '../renderer';
 import { paintSign } from '../textures';
 import { Kit, pose, type CityBuildInput, type CityScene } from '../kit';
+import { AVENUE_GAPS, buildMetroDistrict } from './tashkent-district';
+import { TASHKENT as DISTRICT } from '../../content/drive';
 
 const polar = (a: number, r: number): [number, number] => [Math.cos(a) * r, Math.sin(a) * r];
 const deg = Math.PI / 180;
@@ -36,7 +38,7 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   });
 
   // ---- Avenues and ring road
-  for (const a of [0, 90, 180, 270]) { const [x0, z0] = polar(a * deg, 70); const [x1, z1] = polar(a * deg, 900); k.road(x0, z0, x1, z1, 20); }
+  for (const a of [0, 90, 180, 270]) { const [x0, z0] = polar(a * deg, 70); const [x1, z1] = polar(a * deg, 900); k.road(x0, z0, x1, z1, 20, true, true, a === 0 ? AVENUE_GAPS : []); }
   for (let i = 0; i < 36; i++) { const [x0, z0] = polar((i / 36) * Math.PI * 2, 68); const [x1, z1] = polar(((i + 1) / 36) * Math.PI * 2, 68); k.road(x0, z0, x1, z1, 13, false); }
 
   // ---- Hotel Uzbekistan: concave slab with lattice facade
@@ -146,6 +148,7 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
     const rr = 150 + Math.pow(rand(), 0.8) * 750, aa = rand() * Math.PI * 2;
     const x = Math.cos(aa) * rr, z = Math.sin(aa) * rr;
     if (Math.abs(x - -125) < 25) continue;
+    if (x > DISTRICT.area.minX - 25 && x < DISTRICT.area.maxX + 25 && z > DISTRICT.area.minZ - 25 && z < DISTRICT.area.maxZ + 25) continue; // the metro district builds its own streets
     if (keepOut.some(([kx, kz, kr]) => Math.hypot(x - kx, z - kz) < kr + 20)) continue;
     if (Math.min(Math.abs(x), Math.abs(z)) < 22) continue; // keep avenues clear
     if (Math.hypot(x, z) < 160 && Math.atan2(z, x) < -20 * deg && Math.atan2(z, x) > -85 * deg) continue; // hotel
@@ -185,8 +188,10 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
     if (bz !== 0) { k.b('stone').setColor('#d9d2c3').box(-125, 0, bz, 22, 0.6, 7, { uvScale: 6 }); k.b('metal').setColor('#5a6166').box(-125, 0.6, bz - 3.3, 22, 1.1, 0.15); k.b('metal').box(-125, 0.6, bz + 3.3, 22, 1.1, 0.15); }
     else k.b('asphalt').setColor('#ffffff').box(-125, 0, 0, 24, 0.3, 20, { uvScale: 16 });
   }
+  const district = buildMetroDistrict(k, hi);
   const statics = k.bake();
   const root = new Node();
+  root.add(district.root);
 
   // Unlocked metro route (visible change)
   const routePts: V3[] = [[92, 0, 52], [40, 0, 75], [-40, 0, 72], [-125, 0, 40], [-215, 0, 50], [-250, 0, 30], [-200, 0, -200], [-160, 0, -420]];
@@ -212,17 +217,20 @@ export function buildTashkent({ r, quality, completed }: CityBuildInput): CitySc
   return {
     statics, root,
     world: k.world(900), env,
+    drive: district.drive,
     home: pose([-30, 10, -20], 430, 0.95, 0.42),
     landmarks: {
       'amir-timur-square': { anchor: [0, 16, 0], radius: 50, pose: pose([0, 8, 0], 150, 0.75, 0.42) },
       metro: { anchor: [92, 14, 52], radius: 30, pose: pose([92, 6, 52], 95, 0.95, 0.32) },
-      newsroom: { anchor: [190, 36, 96], radius: 30, pose: pose([190, 14, 96], 140, 0.55, 0.3) },
+      newsroom: { anchor: [190, 36, 96], radius: 30, pose: pose([190, 14, 96], 140, 0.55, 0.3), marker: [DISTRICT.heraldEntrance.x, 0, DISTRICT.heraldEntrance.z] },
+      course: { anchor: [160, 6, -81], radius: 40, pose: pose([215, 4, -141], 170, 0.4, 0.55), marker: [168, 0, -74] },
       chorsu: { anchor: [-250, 44, -40], radius: 60, pose: pose([-250, 14, -40], 220, 0.9, 0.4) },
       madrasa: { anchor: [-215, 30, 120], radius: 40, pose: pose([-215, 12, 120], 150, 0.15, 0.25) },
       'tv-tower': { anchor: [-160, 200, -470], radius: 60, pose: pose([-160, 150, -470], 560, 0.55, 0.22) },
     },
     setCompleted(done) { route.visible = done; },
     update(t) {
+      district.update(Date.now() / 1000);
       if (!route.visible) return;
       let d = (t * 22) % (total * 2);
       if (d > total) d = total * 2 - d;

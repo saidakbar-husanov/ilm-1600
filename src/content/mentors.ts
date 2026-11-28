@@ -20,6 +20,8 @@ export interface MentorLook {
   accent: string;
   height: number;
   glasses?: boolean;
+  /** Youthful proportions and features (a slightly larger head, softer face, rosy cheeks). */
+  young?: boolean;
   beard?: boolean;
   hat?: 'doppi';
   /** Character-creator choices (students). */
@@ -68,7 +70,7 @@ export const ORIGINAL_PACK: CharacterPack = {
     challenger: {
       role: 'challenger', name: 'Muxlisa', title: 'The sharp questioner',
       intro: 'She will not let a shaky step slide. Her questions are invitations to fix it yourself.',
-      look: { skin: '#e2b896', hair: '#3a2418', hairStyle: 'bun', outfit: '#d99a1e', accent: '#2a4fd6', height: 1.66, glasses: true },
+      look: { skin: '#f7dccb', hair: '#2a1a12', hairStyle: 'ponytail', outfit: '#d99a1e', accent: '#2a4fd6', height: 1.62, body: 'feminine', face: 'bright', top: 'jacket', young: true },
     },
   },
 };

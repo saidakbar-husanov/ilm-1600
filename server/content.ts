@@ -253,6 +253,28 @@ export function createContent(db: DatabaseSync) {
     return true;
   }
 
+  /**
+   * Existing installs: built-in questions and missions added to the code after the database was created
+   * (an update) join the live release. Only ids the database has never had are added, so anything staff
+   * edited, archived or removed stays as they left it.
+   */
+  function migrateBuiltinAdditions() {
+    const active = activeId();
+    if (!active) return;
+    const hasQ = db.prepare('SELECT 1 FROM questions WHERE id = ?'), hasM = db.prepare('SELECT 1 FROM missions WHERE id = ?');
+    const newQ = buildBank().all.filter((q) => !hasQ.get(q.id));
+    const newM = MISSIONS.filter((m) => !hasM.get(m.id));
+    if (!newQ.length && !newM.length) return;
+    tx(() => {
+      const base = snapshotOf(active);
+      const snap: Snapshot = { ...base, q: { ...base.q }, m: { ...base.m } };
+      for (const q of newQ) snap.q[q.id] = saveQuestion(q, { actor: null, kind: 'migrated', reason: 'Built-in content added in an update' }).version;
+      for (const m of newM) snap.m[m.id] = saveMission(m, { actor: null }).version;
+      writeRelease(snap, 'migration', `Built-in content added in an update (${newQ.length} questions, ${newM.length} missions)`, null, { questions: newQ.map((q) => q.id), missions: newM.map((m) => m.id) }, active);
+      audit(null, 'release.builtins', { type: 'release' }, { questions: newQ.map((q) => q.id), missions: newM.map((m) => m.id) });
+    });
+  }
+
   /** Existing installs: the built-in vocabulary joins the database in its own release. */
   function migrateVocab() {
     if ((db.prepare('SELECT COUNT(*) AS n FROM vocab').get() as { n: number }).n > 0) return;
@@ -400,6 +422,7 @@ export function createContent(db: DatabaseSync) {
 
   migrateStatic();
   migrateVocab();
+  migrateBuiltinAdditions();
   activate();
 
   return {

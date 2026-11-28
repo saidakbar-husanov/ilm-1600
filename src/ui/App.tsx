@@ -9,7 +9,7 @@ import { nextAction, type RouteStop } from '../engine/routes';
 import { newId } from '../engine/rules';
 import type { CityId, Section } from '../engine/types';
 import { webgl2Available } from '../gfx/renderer';
-import type { Interactable, WorldNpc } from '../gfx/world';
+import type { DriveEvent, Interactable, WorldNpc } from '../gfx/world';
 import { AuthScreen, ChangePassword } from './Auth';
 import { CharacterSelect } from './CharacterSelect';
 import { Icon, Toasts, toast, useReducedMotion } from './common';
@@ -19,13 +19,15 @@ import { MissionRunner } from './MissionRunner';
 import { Hud, Intro, LandmarkCard, MapSheet, MeSheet, MissionsSheet, TodaySheet, WordsSheet } from './Panels';
 import { auth, createAccountStore, createDeviceStore, JourneyStore, serverAvailable, trackEvent, useJourney, type User } from './store';
 import { TrialScreen } from './Trial';
+import { sound } from '../audio/sound';
 import { WorldView, type RemoteAvatar, type WorldHandle } from './WorldView';
 import { lookFromAppearance, presetAppearance, type Appearance } from '../content/appearance';
 import { MpClient } from '../mp/client';
 import { ChatDock, FriendsSheet, useMp } from './Friends';
 import { CharacterCreator } from './Creator';
 import { CarPanel, ShopSheet } from './Shop';
-import { ArenaHud, arenaFrame } from './Arena';
+import { ArenaHud, createArena } from './Arena';
+import { BrakeChip } from './Braking';
 import type { CarInfo } from './WorldView';
 import { CITIES } from '../content/cities';
 
@@ -100,6 +102,9 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   const [glFailed, setGlFailed] = useState(false);
   const lite = state.settings.liteMode === 'on' || (state.settings.liteMode === 'auto' && autoLite()) || glFailed;
   const phone = device === 'phone';
+  const gfxSetting = state.settings.graphics ?? 'auto';
+  const st0 = state.settings;
+  useEffect(() => { sound.setVolumes({ vehicles: (st0.volVehicles ?? 80) / 100, arena: (st0.volArena ?? 80) / 100, ambience: (st0.volAmbience ?? 50) / 100, ui: (st0.volUi ?? 70) / 100 }); }, [st0.volVehicles, st0.volArena, st0.volAmbience, st0.volUi]);
 
   const startCity: CityId = isCityUnlocked(state, state.location.city) ? state.location.city : cityForLevel(overallLevel(state));
   const [city, setCity] = useState<CityId>(startCity);
@@ -124,6 +129,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   // Multiplayer (signed-in students only): group, chat, team missions and synced characters.
   const mp = useMemo(() => (store.mode === 'account' ? new MpClient() : null), [store]);
   useMp(mp);
+  const graphics: 'low' | 'high' = gfxSetting !== 'auto' ? gfxSetting : (mp?.features.graphicsDefault && mp.features.graphicsDefault !== 'auto' ? mp.features.graphicsDefault : phone ? 'low' : 'high');
   const [profile, setProfile] = useState<{ appearance: Appearance | null; nameplate: 'display' | 'username'; displayName: string; username: string } | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [savingChar, setSavingChar] = useState(false);
@@ -178,10 +184,12 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
     const mine = c.seats[0]?.id === mp.you ? 'driver' : c.seats.some((x, i) => i > 0 && x?.id === mp.you) ? 'passenger' : null;
     const names = c.seats.filter((x): x is { id: string; name: string } => !!x).map((x) => (x.id === mp.you ? 'You' : x.name));
     const free = c.seats.some((x, i) => !x && (i > 0 || c.ownerId === mp.you));
-    return { id: c.rentalId, color: c.color, label: names.length ? `🚗 ${names.join(' · ')}` : `🚗 ${c.ownerName}’s car`, pose, mine, canEnter: free };
+    return { id: c.rentalId, color: c.color, label: names.length ? `🚗 ${names.join(' · ')}` : c.kind === 'course' ? `🏁 ${c.ownerName}’s course car` : `🚗 ${c.ownerName}’s car`, pose, mine, canEnter: free, damage: c.damage };
   }) : []);
-  const [arenaFx] = useState(() => (mp ? arenaFrame(mp, (by) => toast(`Tagged by ${mp.memberName(by)}! Back in a moment.`), (who) => toast(`You tagged ${mp.memberName(who)}!`)) : undefined));
-  const fire = () => { const w = world.current?.world(); if (mp && w) mp.send({ t: 'arena.fire', h: w.player.heading }); };
+  const flashRef = useRef(false);
+  flashRef.current = !!state.settings.reducedFlash;
+  const [arenaCtl] = useState(() => (mp ? createArena(mp, { onTagged: (by) => toast(`Tagged by ${mp.memberName(by)}! Back in a moment.`), onTag: (who) => toast(`You tagged ${mp.memberName(who)}!`), reducedFlash: () => flashRef.current }) : undefined));
+  const fire = () => arenaCtl?.fire(world.current?.world());
   useEffect(() => {
     if (!inArena) return;
     const key = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'f' && !(e.target as HTMLElement)?.closest?.('input, textarea')) fire(); };
@@ -191,7 +199,40 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
   useEffect(() => {
     if (!mp) return;
     mp.onCarEnd = (e) => { if (e.occupants.includes(mp.you)) { world.current?.leaveCar(true); toast(e.reason); } };
-  }, [mp]);
+    mp.onCarRecovered = (e) => { world.current?.world()?.placeCar(e.rentalId, e.x, e.z, e.h); if (seatOf(mp.you)?.rentalId === e.rentalId) toast('Back on the road at a clear spot. Rental time and seats are unchanged.'); };
+    mp.onCarImpact = (e) => { if (e.by !== mp.you) world.current?.world()?.carImpact(e.rentalId, e.strength, e.mat, e.x, e.z); };
+  }, [mp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const exitCar = async () => {
+    const seat = mp ? seatOf(mp.you) : undefined;
+    world.current?.leaveCar();
+    if (mp && seat) { const r = await mp.request({ t: 'car.exit', rentalId: seat.rentalId }); if (!r.ok) toast(r.error); }
+  };
+  const recoverCar = async () => {
+    const seat = mp ? seatOf(mp.you) : undefined;
+    const w = world.current?.world();
+    if (!mp || !seat || !w) return;
+    const pose = mp.carPoses.get(seat.rentalId) ?? { x: seat.x, z: seat.z };
+    const cp = w.drive ? w.carPose(seat.rentalId) : null;
+    const spot = w.recoveryFor(cp?.x ?? pose.x, cp?.z ?? pose.z);
+    if (!spot) { toast('No clear road nearby.'); return; }
+    const r = await mp.request({ t: 'car.recover', rentalId: seat.rentalId, x: Math.round(spot.x * 100) / 100, z: Math.round(spot.z * 100) / 100, h: Math.round(spot.h * 1000) / 1000 });
+    if (!r.ok) toast(r.error);
+  };
+  const lastFlags = useRef(0);
+  const sendCarPose = (id: string, cp: { x: number; z: number; h: number; s: number; st?: number; f?: number }) => {
+    if (!mp) return;
+    const t = performance.now();
+    // 10 updates a second, and at once when a light changes (brake lights show before the car stops).
+    if (t - lastCarPose.current < 100 && (cp.f ?? 0) === lastFlags.current) return;
+    lastCarPose.current = t; lastFlags.current = cp.f ?? 0;
+    mp.send({ t: 'car.pose', rentalId: id, x: Math.round(cp.x * 100) / 100, z: Math.round(cp.z * 100) / 100, h: Math.round(cp.h * 1000) / 1000, s: Math.round(cp.s * 10) / 10, st: Math.round((cp.st ?? 0) * 100) / 100, f: cp.f ?? 0, city });
+  };
+  const onDriveEvent = (e: DriveEvent) => {
+    const seat = mp ? seatOf(mp.you) : undefined;
+    if (e.type === 'impact' && mp && seat && e.strength >= 0.18) mp.send({ t: 'car.impact', rentalId: seat.rentalId, strength: Math.round(e.strength * 100) / 100, side: e.side, mat: e.mat, other: e.other, x: Math.round(e.x * 10) / 10, z: Math.round(e.z * 10) / 10 });
+    if (e.type === 'course') { toast(`🏁 ${e.text}`, e.ok ? 'level' : undefined); sound.ui(e.ok ? 'confirm' : 'warn'); }
+    if (e.type === 'brake-run') window.dispatchEvent(new CustomEvent('ilm-brake-run', { detail: e }));
+  };
   const leaveArena = async () => { if (!mp) return; await mp.request({ t: 'arena.leave' }); mp.leaveArenaHere(); };
   const openTeamRun = () => {
     const sid = mp?.group?.session?.id;
@@ -263,6 +304,8 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
       return;
     }
     if (inArena && i.landmark === 'arena-exit') { void leaveArena(); return; }
+    if (i.kind === 'kiosk') { if (mp?.features.rentals) setSheet('shop'); else toast('Car rentals aren’t open right now.'); return; }
+    if (i.kind === 'arena-gate') { if (mp?.features.arena) setSheet('shop'); else toast('The blaster arena is closed right now.'); return; }
     const mate = STUDENT_BY_ID.get(i.id as 'madina');
     const mentor = (['sage', 'spark', 'challenger'] as const).find((r) => r === i.id);
     setNpcIntro(i.kind === 'npc' ? { name: i.name ?? '', line: mate ? mate.greeting : mentor ? activePack().mentors[mentor].intro : '' } : null);
@@ -318,7 +361,7 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
         <LiteCity cityId={city} state={state} selected={selected} onSelect={(lm) => setSelected(lm)} />
       ) : (
         <WorldView
-          city={city} completed={sigDone} quality={phone ? 'low' : 'high'} device={device} reduced={reduced}
+          city={city} completed={sigDone} quality={graphics} device={device} reduced={reduced}
           paused={(phone && !!runnerRun) || !!trialId || needCharacter}
           overlay={!!(runnerRun || trialId || sheet || selected || intro)}
           playerLook={playerLook} npcs={npcs} spawn={spawn} spawnLandmark={spawnLandmark} objective={objective}
@@ -332,14 +375,21 @@ export function Game({ store, sandboxBanner, user, onSignOut }: { store: Journey
           onMove={mp ? (x, z, h, sp) => mp.sendPos(inArena ? 'arena' : city, x, z, h, sp, inArena) : undefined}
           arena={inArena}
           police={!!mp?.features.police}
-          onPolice={(e) => toast(`👮 ${e.text}`)}
+          onPolice={(e) => { toast(`👮 ${e.text}`); sound.ui('warn'); if (e.kind === 'reset') void recoverCar(); }}
           cars={mp ? carInfos : undefined}
-          onCarPose={mp ? (id, x, z, h, sp) => { const t = performance.now(); if (t - lastCarPose.current > 100) { lastCarPose.current = t; mp.send({ t: 'car.pose', rentalId: id, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, h: Math.round(h * 1000) / 1000, s: Math.round(sp * 10) / 10, city }); } } : undefined}
-          onFrame={inArena ? arenaFx : undefined}
+          onCarPose={mp ? sendCarPose : undefined}
+          drive={{ handling: mp?.features.handling ?? 'standard', intensity: mp?.features.intensity ?? 1, courseContact: !!mp?.features.course, reducedCamera: !!state.settings.reducedCamera || reduced }}
+          onDriveEvent={onDriveEvent}
+          onExitCar={() => void exitCar()}
+          onRecover={() => void recoverCar()}
+          showFps={!!state.settings.showFps}
+          onFrame={inArena ? arenaCtl?.frame : undefined}
         />
       )}
-      {inArena && mp && <ArenaHud mp={mp} touch={device !== 'laptop'} onFire={fire} onLeave={leaveArena} />}
+      {inArena && mp && arenaCtl && <ArenaHud mp={mp} ctl={arenaCtl} world={() => world.current?.world()} touch={device !== 'laptop'} onLeave={leaveArena} reducedFlash={!!state.settings.reducedFlash} />}
       {myCar && mp && !inArena && <CarPanel mp={mp} rentalId={myCar.rentalId} touch={device !== 'laptop'} onExit={() => world.current?.leaveCar()} />}
+      {mp?.features.preview && <div className="preview-banner" role="status">Staff preview — nothing is charged or saved</div>}
+      {mp && activeRun && !activeRun.completedAt && !runOpen && activeRun.steps[activeRun.stepIndex]?.kind === 'braking' && <BrakeChip mp={mp} run={activeRun} onOpen={() => setRunOpen(true)} />}
       {!(runnerRun && phone) && !needCharacter && !inArena && (
         <Hud state={state} cityId={city} nextLabel={nextLabel} nextSub={nextSub} onNext={onNext} onSheet={setSheet} saveNote={saveNote}
           extraNav={mp ? [{ key: 'friends', icon: 'friends', label: 'Friends', badge: chatOpen ? 0 : mp.unread }, ...(mp.features.rentals || mp.features.arena ? [{ key: 'shop', icon: 'coin', label: 'Shop' }] : [])] : []} />

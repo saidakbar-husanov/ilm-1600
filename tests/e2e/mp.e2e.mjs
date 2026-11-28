@@ -251,7 +251,7 @@ try {
   await setupOwner();
   const cfg = (await owner('/api/admin/mp')).json.config;
   check('7 · optional activities start switched off; team missions and chat start on', cfg.features.coop && cfg.features.chat && !cfg.features.rentals && !cfg.features.arena && !cfg.features.police);
-  check('7 · switched-off features are refused by the server', (await A.api('/api/mp/shop/rent', { carId: 'compact', requestId: 'req-test-0001', city: 'tashkent' })).status === 403);
+  check('7 · switched-off features are refused by the server', (await A.api('/api/mp/shop/rent', { carId: 'sedan', requestId: 'req-test-0001', city: 'tashkent' })).status === 403);
   const on = await owner('/api/admin/mp/config', { config: { ...cfg, features: { ...cfg.features, rentals: true, police: true, arena: true } } });
   check('7 · the Owner switches on cars, police and the arena', on.status === 200 && on.json.config.features.arena, JSON.stringify(on.json).slice(0, 120));
   await setLite(A, false); await setLite(B, false);
@@ -259,8 +259,8 @@ try {
   const coinsA0 = (await A.api('/api/mp/ledger')).json.coins, coinsB0 = (await B.api('/api/mp/ledger')).json.coins;
   await A.page.bringToFront();
   await A.page.locator('.hud-nav .nav-btn', { hasText: 'Shop' }).click();
-  await A.page.locator('.shop-item', { hasText: 'City compact' }).getByRole('button').click();
-  check('4 · the rental shows price, seats and duration before confirming', /15 Ilm Coins/.test(await A.page.locator('.confirm-dlg').textContent()) && /2 seats for 10 minutes/.test(await A.page.locator('.confirm-dlg').textContent()));
+  await A.page.locator('.shop-item', { hasText: 'Rental sedan' }).getByRole('button').click();
+  check('4 · the rental shows price, seats and duration before confirming', /15 Ilm Coins/.test(await A.page.locator('.confirm-dlg').textContent()) && /4 seats for 10 minutes/.test(await A.page.locator('.confirm-dlg').textContent()));
   await A.page.locator('.confirm-dlg').getByRole('button', { name: 'Rent it' }).dblclick();
   await A.page.locator('.car-panel').waitFor({ timeout: 15000 });
   await B.page.bringToFront();
@@ -269,6 +269,9 @@ try {
   await B.page.locator('.car-panel').waitFor({ timeout: 15000 });
   check('4 · B rides as a passenger; only the driver steers', /Seat 2: You/.test(await B.page.locator('.car-panel').textContent()) && /Driver: Aziza/.test(await B.page.locator('.car-panel').textContent()));
   await A.page.bringToFront();
+  // The car waits in a bay at the rental point; the test puts it on the open avenue (heading east) to drive.
+  await A.page.evaluate(() => { const w = globalThis.__ilmWorld; w.placeCar(w.drive.id, 100, 5, Math.PI / 2); w.resetCamera(); });
+  await A.page.waitForTimeout(1500);
   const pa0 = await posOf(A.page);
   // The software renderer runs at a few frames a second, so hold the throttle until the car has gone some way.
   await A.page.keyboard.down('w');
@@ -303,14 +306,19 @@ try {
   }
   await A.page.locator('.arena-board', { hasText: 'left' }).waitFor({ timeout: 15000 });
   check('5 · both students explicitly join the arena and a round starts', (await A.page.locator('.arena-board li').count()) === 2);
-  await A.page.waitForTimeout(1500); await B.page.bringToFront(); await B.page.waitForTimeout(1500);
-  // A aims at B and fires (the test aims; students aim by turning)
-  await A.page.bringToFront();
-  await A.page.evaluate(() => { const m = globalThis.__ilmMp; const me = document.querySelector('.world-view').dataset.pos.split(',').map(Number); const other = [...m.positions.entries()].find(([k]) => k.startsWith('arena:'))[1]; m.send({ t: 'arena.fire', h: Math.atan2(other.x - me[0], other.z - me[1]) }); });
+  // Students aim by turning; the test stands them in a clear lane facing each other and presses F (fire).
+  const put = (s2, x, z, aim) => s2.page.evaluate(([x2, z2, a]) => { const w = globalThis.__ilmWorld; w.teleportTo(x2, z2, a); w.cam.yaw = a - Math.PI; w.cam.lastLook = 1e12; }, [x, z, aim]);
+  const aimReady = (s2) => s2.page.waitForFunction(() => !!globalThis.__ilmWorld?.aimMode, null, { timeout: 30000 });
+  await aimReady(A); await aimReady(B);
+  await put(B, -12, -6, -Math.PI / 2); await B.page.bringToFront(); await B.page.waitForTimeout(900);
+  await put(A, -28, -6, Math.PI / 2); await A.page.bringToFront(); await A.page.waitForTimeout(900);
+  await A.page.keyboard.press('f');
   await A.page.locator('.arena-board li.me b', { hasText: '1' }).waitFor({ timeout: 10000 });
   check('5 · A tags B with a visible coloured shot; the scoreboard updates', true);
-  await B.page.bringToFront(); await B.page.waitForTimeout(3500);
-  await B.page.evaluate(() => { const m = globalThis.__ilmMp; const me = document.querySelector('.world-view').dataset.pos.split(',').map(Number); const other = [...m.positions.entries()].find(([k]) => k.startsWith('arena:'))[1]; m.send({ t: 'arena.fire', h: Math.atan2(other.x - me[0], other.z - me[1]) }); });
+  await B.page.bringToFront(); await B.page.waitForTimeout(3500); // B respawns
+  await put(A, -28, -6, Math.PI / 2); await A.page.bringToFront(); await A.page.waitForTimeout(900);
+  await put(B, -12, -6, -Math.PI / 2); await B.page.bringToFront(); await B.page.waitForTimeout(900);
+  await B.page.keyboard.press('f');
   await B.page.locator('.arena-board li.me b', { hasText: '1' }).waitFor({ timeout: 10000 });
   check('5 · B tags A back after respawning', true);
   await A.page.screenshot({ path: `${shots}/mp-06-arena-A.png` });
@@ -339,7 +347,7 @@ try {
   await op.goto(`${BASE}/admin#/multiplayer`);
   await op.getByRole('heading', { name: 'Multiplayer', level: 1 }).waitFor({ timeout: 30000 });
   await op.locator('.feature-list').waitFor({ timeout: 30000 });
-  check('admin · the Multiplayer section shows each feature switch, the open report and its context', (await op.locator('.feature-list input[type=checkbox]').count()) === 5 && (await op.locator('.chat-report').count()) === 1 && /Break-even/.test(await op.locator('.chat-report .ctx li.hl').textContent()));
+  check('admin · the Multiplayer section shows all six feature switches, the open report and its context', (await op.locator('.feature-list input[type=checkbox]').count()) === 6 && (await op.locator('.chat-report').count()) === 1 && /Break-even/.test(await op.locator('.chat-report .ctx li.hl').textContent()));
   await op.screenshot({ path: `${shots}/mp-08-admin.png`, fullPage: true });
   await op.locator('.feature-list li', { hasText: 'Traffic police' }).locator('input').uncheck();
   await op.getByLabel('Chat messages a student may send per minute').fill('10');

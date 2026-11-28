@@ -18,8 +18,8 @@ test.after(() => { for (const s of sockets) s.close(); server.close(); setTimeou
 type J = Record<string, any>;
 function person(name: string) {
   let cookie = '';
-  const go = async (path: string, body?: unknown): Promise<{ status: number; json: J }> => {
-    const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-ilm': '1', ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const go = async (path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ status: number; json: J }> => {
+    const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-ilm': '1', ...(cookie ? { cookie } : {}), ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
     const set = r.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0];
     return { status: r.status, json: (await r.json().catch(() => ({}))) as J };
@@ -31,8 +31,8 @@ function person(name: string) {
     while (Date.now() - t0 < ms) { const i = inbox.findIndex(pred); if (i >= 0) return inbox.splice(i, 1)[0]; await new Promise((r) => setTimeout(r, 15)); }
     throw new Error(`${name}: nothing matched in ${ms} ms`);
   };
-  const connect = async () => {
-    ws = new WebSocket(`ws://127.0.0.1:${port}/api/mp/ws`, { headers: { cookie, origin: base } } as never);
+  const connect = async (query = '') => {
+    ws = new WebSocket(`ws://127.0.0.1:${port}/api/mp/ws${query}`, { headers: { cookie, origin: base } } as never);
     sockets.push(ws);
     ws.onmessage = (e) => inbox.push(JSON.parse(String(e.data)));
     await new Promise((r) => (ws!.onopen = r));
@@ -101,7 +101,7 @@ test('the coin ledger is server-side and idempotent', async () => {
   assert.equal((await ana.go('/api/mp/shop/buy', { itemId: 'blaster-aurora', requestId: 'req-unit-0004' })).status, 402, 'cannot overspend');
   assert.equal((await ana.go('/api/mp/ledger')).json.coins, 20);
   // a rental sent twice is charged once; a second car is refused
-  const rent = { carId: 'compact', requestId: 'req-unit-0005', city: 'tashkent' };
+  const rent = { carId: 'sedan', requestId: 'req-unit-0005', city: 'tashkent' };
   const [r1, r2] = await Promise.all([ana.go('/api/mp/shop/rent', rent), ana.go('/api/mp/shop/rent', rent)]);
   assert.deepEqual([r1.status, r2.status], [200, 200]);
   assert.equal((await ana.go('/api/mp/ledger')).json.coins, 5);
@@ -160,7 +160,7 @@ test('a car rental cut short by a server restart is closed and refunded once', a
   await go(s1.url, 'd', '/api/auth/signup', { username: 'driver_rs', password: 'Team-play-2026', displayName: 'Driver' });
   const id = (await go(s1.url, 'd', '/api/auth/me')).json.user.id;
   await go(s1.url, 'o', '/api/admin/mp/coins', { userId: id, delta: 20, reason: 'test' });
-  assert.equal((await go(s1.url, 'd', '/api/mp/shop/rent', { carId: 'compact', requestId: 'req-rs-0001', city: 'tashkent' })).status, 200);
+  assert.equal((await go(s1.url, 'd', '/api/mp/shop/rent', { carId: 'sedan', requestId: 'req-rs-0001', city: 'tashkent' })).status, 200);
   assert.equal((await go(s1.url, 'd', '/api/mp/ledger')).json.coins, 5);
   s1.app.server.close();
   for (let i = 0; i < 2; i++) {
@@ -172,6 +172,44 @@ test('a car rental cut short by a server restart is closed and refunded once', a
     s1 = s2;
   }
   const s3 = await boot();
-  assert.equal((await go(s3.url, 'd', '/api/mp/shop/rent', { carId: 'compact', requestId: 'req-rs-0002', city: 'tashkent' })).status, 200, 'the student can rent again');
+  assert.equal((await go(s3.url, 'd', '/api/mp/shop/rent', { carId: 'sedan', requestId: 'req-rs-0002', city: 'tashkent' })).status, 200, 'the student can rent again');
   s3.app.server.close();
+});
+
+test('a staff preview uses draft settings for that staff member only: free, unsaved and closed to students', async () => {
+  const P = { 'x-ilm-preview': '1' };
+  const live0 = (await owner.go('/api/admin/mp')).json.config;
+  const draft = { ...live0, features: { ...live0.features, rentals: true, arena: true, course: true }, cars: live0.cars.map((c: J) => ({ ...c, price: 999 })), arena: { ...live0.arena, scoreLimit: 4 } };
+  const pv = await owner.go('/api/admin/mp/preview', { config: draft });
+  assert.equal(pv.status, 200);
+  assert.equal(pv.json.url, '/?preview=1');
+  assert.deepEqual((await owner.go('/api/admin/mp')).json.config, live0, 'previewing never changes the live settings');
+  // A student cannot open a preview.
+  assert.equal((await ana.go('/api/admin/mp/preview', { config: draft })).status, 403);
+  await owner.connect('?preview=1');
+  const coins0 = (await owner.go('/api/mp/ledger')).json.coins;
+  const rent = await owner.go('/api/mp/shop/rent', { carId: 'sedan', requestId: 'req-preview-0001', city: 'tashkent' }, P);
+  assert.equal(rent.status, 200, JSON.stringify(rent.json));
+  const buy = await owner.go('/api/mp/shop/buy', { itemId: 'blaster-splash', requestId: 'req-preview-0002' }, P);
+  assert.equal(buy.status, 200);
+  const led = (await owner.go('/api/mp/ledger')).json;
+  assert.equal(led.coins, coins0, 'a 999-coin rental and a blaster cost nothing in the preview');
+  assert.equal(led.entries.filter((e: J) => e.kind === 'shop.rent' || e.kind === 'shop.buy').length, 0, 'and leave no ledger entries');
+  // Students still see the live settings: draft prices and switches don't reach them.
+  const shopAna = (await ana.go('/api/mp/shop')).json;
+  assert.ok(shopAna.cars.every((c: J) => c.price !== 999), 'students never see draft prices');
+  if (!live0.features.rentals) assert.equal((await ana.go('/api/mp/shop/rent', { carId: 'sedan', requestId: 'req-preview-ana1', city: 'tashkent' })).status, 403, 'a feature on only in the draft stays off for students');
+  // Journey actions in a preview run on a throw-away copy.
+  const before = (await owner.go('/api/journey/state')).json.settings.textScale;
+  const act = await owner.go('/api/journey/action', { action: { type: 'setSettings', patch: { textScale: before === 1.3 ? 1 : 1.3 } } }, P);
+  assert.equal(act.status, 200);
+  assert.notEqual((await owner.go('/api/journey/state', undefined, P)).json.settings.textScale, before, 'the preview sees its own change');
+  assert.equal((await owner.go('/api/journey/state')).json.settings.textScale, before, 'the saved journey is untouched');
+  // Groups: a preview can't join a student group, and students can't join a preview group.
+  const sg = await ben.go('/api/mp/groups', {});
+  assert.equal((await owner.go('/api/mp/join', { code: sg.json.code })).status, 403);
+  const og = await owner.go('/api/mp/groups', {});
+  assert.equal(og.status, 200);
+  assert.equal((await cem.go('/api/mp/join', { code: og.json.code })).status, 403);
+  owner.ws!.close();
 });

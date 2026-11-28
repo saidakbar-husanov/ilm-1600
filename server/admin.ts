@@ -821,13 +821,13 @@ export function createAdmin(deps: AdminDeps) {
       const M = mpx.admin;
       const deny = need('players.view'); if (deny) return deny;
       if (method === 'GET' && !id) return ok({ config: M.config(), groups: M.groups(), reports: M.reports('open'), economy: M.economy(), canFeatures: role === 'owner' });
-      if (method === 'POST' && id === 'config') {
+      if (method === 'POST' && (id === 'config' || id === 'preview')) {
         const deny2 = need('players.manage'); if (deny2) return deny2;
         const next = b.config as MpConfig;
         const cur = M.config();
         if (!next || typeof next !== 'object' || !next.features || !next.coins || !Array.isArray(next.shop) || !Array.isArray(next.cars)) return bad(400, 'Send the whole settings object.');
-        // Feature switches and chat retention are the Owner's.
-        if (role !== 'owner' && (JSON.stringify(next.features) !== JSON.stringify(cur.features) || next.chatRetentionDays !== cur.chatRetentionDays)) return bad(403, 'Only the Owner can switch features on or off or change chat retention.');
+        // Feature switches and chat retention are the Owner's (a staff preview may try any combination).
+        if (id === 'config' && role !== 'owner' && (JSON.stringify(next.features) !== JSON.stringify(cur.features) || next.chatRetentionDays !== cur.chatRetentionDays)) return bad(403, 'Only the Owner can switch features on or off or change chat retention.');
         const num = (v: unknown, lo: number, hi: number) => Number.isFinite(Number(v)) && Number(v) >= lo && Number(v) <= hi;
         const problems: string[] = [];
         if (!num(next.groupSize, 2, 6)) problems.push('Group size must be 2–6.');
@@ -840,8 +840,19 @@ export function createAdmin(deps: AdminDeps) {
         for (const it of [...next.shop, ...next.cars]) if (!it.id || !it.name || !num(it.price, 0, 10_000)) problems.push(`Check the name and price of “${it.name || it.id}”.`);
         for (const c of next.cars) if (!num(c.seats, 1, 6)) problems.push(`${c.name}: seats must be 1–6.`);
         if (!num(next.arena?.roundSeconds, 30, 900) || !num(next.arena?.respawnSeconds, 1, 20)) problems.push('Arena round must be 30–900 s and respawn 1–20 s.');
+        if (!num(next.arena?.scoreLimit, 3, 50)) problems.push('Arena score limit must be 3–50 tags.');
+        if (!next.drive || !['gentle', 'standard', 'sporty'].includes(next.drive.handling)) problems.push('Choose a handling preset: gentle, standard or sporty.');
+        if (!num(next.drive?.intensity, 0.5, 1.5)) problems.push('Collision intensity must be 0.5–1.5.');
+        if (!num(next.drive?.courseCarMinutes, 5, 60)) problems.push('Course-car time must be 5–60 minutes.');
+        if (!['auto', 'low', 'high'].includes(next.drive?.graphicsDefault)) problems.push('Graphics default must be auto, low or high.');
         if (problems.length) return bad(400, problems[0], { problems });
-        M.saveConfig({ ...next, groupSize: Number(next.groupSize), inviteHours: Number(next.inviteHours), chatRetentionDays: Number(next.chatRetentionDays), chatPerMinute: Number(next.chatPerMinute), hostTimeoutSec: Number(next.hostTimeoutSec), rentalMinutes: Number(next.rentalMinutes) }, actor);
+        const clean = { ...next, arena: { ...next.arena, scoreLimit: Number(next.arena.scoreLimit), roundSeconds: Number(next.arena.roundSeconds), respawnSeconds: Number(next.arena.respawnSeconds) }, drive: { ...next.drive, intensity: Number(next.drive.intensity), courseCarMinutes: Number(next.drive.courseCarMinutes) } };
+        if (id === 'preview') {
+          // Only this staff member's preview uses these settings; students and coins are untouched.
+          M.setPreview(actor.id, clean);
+          return ok({ ok: true, url: '/?preview=1' });
+        }
+        M.saveConfig({ ...clean, groupSize: Number(next.groupSize), inviteHours: Number(next.inviteHours), chatRetentionDays: Number(next.chatRetentionDays), chatPerMinute: Number(next.chatPerMinute), hostTimeoutSec: Number(next.hostTimeoutSec), rentalMinutes: Number(next.rentalMinutes) }, actor);
         return ok({ ok: true, config: M.config() });
       }
       if (id === 'reports' && method === 'GET') return ok({ items: M.reports(url.searchParams.get('status') ?? 'open') });

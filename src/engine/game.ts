@@ -156,9 +156,12 @@ function reduce(d: PlayerState, a: Action, ctx: GameContext): ActionResult {
       d.language = a.lang;
       return { ok: true, kind: 'none' };
     case 'setSettings': {
-      const allowed: (keyof Settings)[] = ['reducedMotion', 'liteMode', 'captions', 'textScale', 'routeFocus', 'avatar', 'character', 'device'];
+      const allowed: (keyof Settings)[] = ['reducedMotion', 'liteMode', 'captions', 'textScale', 'routeFocus', 'avatar', 'character', 'device', 'graphics', 'reducedCamera', 'reducedFlash', 'showFps', 'volVehicles', 'volArena', 'volAmbience', 'volUi'];
       const patch: Partial<Settings> = {};
       for (const k of allowed) if (k in a.patch) (patch as Record<string, unknown>)[k] = a.patch[k];
+      if (patch.graphics !== undefined && !['auto', 'low', 'high'].includes(String(patch.graphics))) return fail('Bad graphics level', true);
+      for (const k of ['reducedCamera', 'reducedFlash', 'showFps'] as const) if (patch[k] !== undefined && typeof patch[k] !== 'boolean') return fail('Bad setting', true);
+      for (const k of ['volVehicles', 'volArena', 'volAmbience', 'volUi'] as const) if (patch[k] !== undefined && !(Number.isInteger(patch[k]) && (patch[k] as number) >= 0 && (patch[k] as number) <= 100)) return fail('Bad volume', true);
       if (patch.avatar !== undefined && !/^#[0-9a-fA-F]{6}$/.test(String(patch.avatar))) return fail('Bad colour', true);
       if (patch.character !== undefined && !/^[a-z]{0,20}$/.test(String(patch.character))) return fail('Bad character', true);
       d.settings = { ...d.settings, ...patch };

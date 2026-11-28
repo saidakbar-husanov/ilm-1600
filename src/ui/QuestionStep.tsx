@@ -29,7 +29,15 @@ interface Props {
 export const attemptIdFor = (runId: string, stepId: string, retry = 0) => `${runId}:${stepId}${retry ? `:r${retry}` : ''}`;
 
 export function QuestionStep({ store, state, run, step, lang, reduced, onDone, privateSubmit, lockedResponse, teamPanel }: Props) {
-  const q = useMemo(() => publicQuestion(step.qid)!, [step.qid]);
+  const base = useMemo(() => publicQuestion(step.qid)!, [step.qid]);
+  // Generated questions (the braking test): the stem with this student's own numbers comes from the server.
+  const [genStem, setGenStem] = useState<string | null>(null);
+  useEffect(() => {
+    if (!step.generated) return;
+    fetch(`/api/mp/generated?runId=${encodeURIComponent(run.id)}&stepId=${encodeURIComponent(step.id)}`, { credentials: 'same-origin' })
+      .then((r) => r.json()).then((j: { stem?: string; error?: string }) => setGenStem(j.stem ?? j.error ?? '')).catch(() => setGenStem('Could not load your measurements. Check the connection and reopen the mission.'));
+  }, [step.generated, step.id, run.id]);
+  const q = useMemo(() => (step.generated ? { ...base, stem: genStem ?? 'Loading your measurements…' } : base), [base, genStem, step.generated]);
   const attemptId = run.attempts[step.id];
   const [choice, setChoice] = useState<string>('');
   const [spr, setSpr] = useState('');

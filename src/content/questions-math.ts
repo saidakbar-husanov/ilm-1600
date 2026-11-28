@@ -303,6 +303,27 @@ export const MATH_PRACTICE: Question[] = [
       ru: 'Башня — противолежащий катет, 75 м — прилежащий. tg θ = противолежащий ÷ прилежащий, h = 75 × 1,4 = 105 м.',
     },
   }),
+  // Braking test: stem and key are generated on the server from the students' own measurements.
+  { ...m({
+    id: 'tk-brake-01', domain: 'psda', skill: 'rates-units', difficulty: 'medium', type: 'spr', city: 'tashkent',
+    stem: 'Measurements from the game simulation: your braking test (generated from your recorded run).',
+    answer: { kind: 'numeric', accepted: ['0'] },
+    explanation: {
+      en: 'Convert the speed to meters per second (divide by 3.6), then use v² = 2ad: a = v² ÷ (2d). Round at the end.',
+      uz: 'Tezlikni m/s ga oʻtkazing (3,6 ga boʻling), keyin v² = 2ad dan a = v² ÷ (2d). Oxirida yaxlitlang.',
+      ru: 'Переведите скорость в м/с (разделите на 3,6), затем из v² = 2ad получите a = v² ÷ (2d). Округлите в конце.',
+    },
+  }), pool: 'generated' },
+  { ...m({
+    id: 'tk-brake-02', domain: 'advanced-math', skill: 'quadratic-equations', difficulty: 'medium', type: 'spr', city: 'tashkent',
+    stem: 'Measurements from the game simulation: comparing your two braking runs (generated from your recorded runs).',
+    answer: { kind: 'numeric', accepted: ['0'] },
+    explanation: {
+      en: 'If distance is proportional to speed squared, d₂ = d₁ × (v₂ ÷ v₁)². Doubling the speed makes the stopping distance four times as long.',
+      uz: 'Masofa tezlik kvadratiga proporsional boʻlsa, d₂ = d₁ × (v₂ ÷ v₁)². Tezlik ikki barobar → masofa toʻrt barobar.',
+      ru: 'Если путь пропорционален квадрату скорости, d₂ = d₁ × (v₂ ÷ v₁)². Вдвое большая скорость — вчетверо больший путь.',
+    },
+  }), pool: 'generated' },
   m({
     id: 'as-m-05', domain: 'psda', skill: 'rates-units', difficulty: 'easy', type: 'spr', city: 'astana',
     stem: 'The river road from Bayterek to Khan Shatyr is 12 kilometers long. A car keeps an average speed of 40 kilometers per hour on it. How many minutes does the trip take?',

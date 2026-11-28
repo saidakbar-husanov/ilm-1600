@@ -37,7 +37,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${API}${path}`, {
     credentials: 'same-origin',
     ...init,
-    headers: { ...(init.method === 'POST' ? { 'content-type': 'application/json', 'x-ilm': '1' } : {}), ...(init.headers ?? {}) },
+    headers: { ...(init.method === 'POST' ? { 'content-type': 'application/json', 'x-ilm': '1' } : {}), ...previewHeader(), ...(init.headers ?? {}) },
   });
 }
 
@@ -233,3 +233,12 @@ export function createDeviceStore(): JourneyStore {
 export function useJourney(store: JourneyStore): PlayerState {
   return useSyncExternalStore(store.subscribe, store.getState, store.getState);
 }
+
+/** Staff preview (opened from Admin → Multiplayer): nothing is charged or saved. Set by `?preview=1`. */
+export function previewMode(): boolean {
+  try {
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('preview') === '1') sessionStorage.setItem('ilm-preview', '1');
+    return sessionStorage.getItem('ilm-preview') === '1';
+  } catch { return false; }
+}
+export const previewHeader = (): Record<string, string> => (previewMode() ? { 'x-ilm-preview': '1' } : {});

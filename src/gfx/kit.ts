@@ -1,4 +1,5 @@
 import type { CamPose } from './camera';
+import type { BarrierMat, Box2, Signal, Surface } from '../content/drive';
 import { Mesher } from './geometry';
 import { hexLin, trs, type V3 } from './math3d';
 import { GpuMesh, Node, Renderer, type Environment, type Material } from './renderer';
@@ -8,8 +9,17 @@ export type Quality = 'high' | 'low';
 export interface LandmarkSpot { anchor: V3; pose: CamPose; radius: number; /** Where the player stands to interact (defaults to in front of the landmark). */ marker?: V3 }
 
 export type Collider =
-  | { kind: 'box'; x: number; z: number; hw: number; hd: number; rot: number; h: number }
-  | { kind: 'circle'; x: number; z: number; r: number; h: number };
+  | { kind: 'box'; x: number; z: number; hw: number; hd: number; rot: number; h: number; mat?: BarrierMat }
+  | { kind: 'circle'; x: number; z: number; r: number; h: number; mat?: BarrierMat };
+/** Driving data a city can provide: paved areas, traffic signals, protected plazas and the course. */
+export interface DriveScene {
+  /** Later entries win: lots and driveways over sidewalks, curb islands over the course. */
+  areas: { box: Box2; surface: Surface }[];
+  signals: Signal[];
+  plazas: Box2[];
+  officers: { x: number; z: number; h: number }[];
+  course?: { bounds: Box2; cones: { x: number; z: number }[] };
+}
 export interface Rect { x: number; z: number; hw: number; hd: number; rot: number }
 export interface RoadSeg { x0: number; z0: number; x1: number; z1: number; w: number }
 export interface WorldData {
@@ -21,6 +31,8 @@ export interface WorldData {
 }
 
 export interface CityScene {
+  /** Driving extras (Tashkent's metro district). */
+  drive?: DriveScene;
   /** Walkable-world data for the open-world mode. */
   world: WorldData;
   statics: GpuMesh[];
@@ -124,7 +136,8 @@ export class Kit {
     this.b(tex).setColor('#ffffff').plane(0, y, 0, size, size, 24);
   }
 
-  road(x0: number, z0: number, x1: number, z1: number, w: number, lanes = true, dress = true) {
+  /** `gaps`: stretches (metres from the start) without sidewalk, curb or lamps, for junctions and driveways; side 1 = right of travel, -1 = left. */
+  road(x0: number, z0: number, x1: number, z1: number, w: number, lanes = true, dress = true, gaps: { s0: number; s1: number; side?: 1 | -1 }[] = []) {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const ang = Math.atan2(x1 - x0, z1 - z0);
     const ux = (x1 - x0) / len, uz = (z1 - z0) / len; // along
@@ -142,11 +155,21 @@ export class Kit {
     if (!dress) return;
     // Sidewalks with curbs
     const sw = 4;
+    const inGap = (s2: number, side: number) => gaps.some((g) => s2 > g.s0 && s2 < g.s1 && (g.side === undefined || g.side === side));
     for (const side of [-1, 1]) {
-      const ox = nx * side * (w / 2 + sw / 2), oz = nz * side * (w / 2 + sw / 2);
-      this.b('paving').setColor('#e2ddd3').at([cx + ox, 0, cz + oz], ang, () => this.b('paving').box(0, 0, 0, sw, 0.16, len, { uvScale: 4, noBottom: true }));
-      const kx = nx * side * (w / 2 + 0.12), kz = nz * side * (w / 2 + 0.12);
-      this.b('concrete').setColor('#cfcac0').at([cx + kx, 0, cz + kz], ang, () => this.b('concrete').box(0, 0, 0, 0.24, 0.2, len, { noBottom: true }));
+      // pieces of sidewalk between the gaps on this side
+      const cuts = gaps.filter((g) => g.side === undefined || g.side === side).sort((a, b) => a.s0 - b.s0);
+      let from = 0;
+      const pieces: [number, number][] = [];
+      for (const g of cuts) { if (g.s0 > from) pieces.push([from, Math.min(len, g.s0)]); from = Math.max(from, g.s1); }
+      if (from < len) pieces.push([from, len]);
+      for (const [a, b] of pieces) {
+        const pl = b - a, mid = (a + b) / 2, px = x0 + ux * mid, pz = z0 + uz * mid;
+        const ox = nx * side * (w / 2 + sw / 2), oz = nz * side * (w / 2 + sw / 2);
+        this.b('paving').setColor('#e2ddd3').at([px + ox, 0, pz + oz], ang, () => this.b('paving').box(0, 0, 0, sw, 0.16, pl, { uvScale: 4, noBottom: true }));
+        const kx = nx * side * (w / 2 + 0.12), kz = nz * side * (w / 2 + 0.12);
+        this.b('concrete').setColor('#cfcac0').at([px + kx, 0, pz + kz], ang, () => this.b('concrete').box(0, 0, 0, 0.24, 0.2, pl, { noBottom: true }));
+      }
     }
     // Zebra crossings at both ends
     if (this.quality === 'high' && len > 40) {
@@ -164,6 +187,7 @@ export class Kit {
     let side = 1;
     for (let s2 = 10; s2 < len - 6; s2 += step) {
       side = -side;
+      if (inGap(s2, side)) continue;
       const px = x0 + ux * s2 + nx * side * (w / 2 + 0.7), pz = z0 + uz * s2 + nz * side * (w / 2 + 0.7);
       pole.cyl(px, 0, pz, 0.12, 0.09, 7.5, 6, { caps: false });
       pole.tube([[px, 7.4, pz], [px - nx * side * 1.6, 7.7, pz - nz * side * 1.6]], 0.07, 4);

@@ -1,4 +1,5 @@
 import { ReportIssue } from './ReportIssue';
+import { BrakingStep } from './Braking';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { activePack } from '../content/mentors';
 import { t } from '../content/i18n';
@@ -32,7 +33,7 @@ interface Props {
 
 const TRAVEL_RADIUS = 45;
 
-const STEP_LABEL: Record<string, string> = { dialogue: 'Story', question: 'Question', interactive: 'Explore', 'mentor-mistake': 'Mentor', vocab: 'Words', review: 'Review', unlock: 'Unlock', role: 'Your role', team: 'Team' };
+const STEP_LABEL: Record<string, string> = { dialogue: 'Story', question: 'Question', interactive: 'Explore', 'mentor-mistake': 'Mentor', vocab: 'Words', review: 'Review', unlock: 'Unlock', role: 'Your role', team: 'Team', braking: 'Measure' };
 
 export function MissionRunner({ store, state, runId, lang, reduced, lite, onClose, onFlyTo, onCompleted, travel, mp }: Props) {
   const run = state.runs[runId];
@@ -151,6 +152,7 @@ export function MissionRunner({ store, state, runId, lang, reduced, lite, onClos
         {step.kind === 'question' && step.together && <TogetherStep key={step.id} mp={mp ?? null} store={store} state={state} run={run} step={step} lang={lang} reduced={reduced} onDone={setCanNext} />}
         {step.kind === 'role' && <RoleCard key={step.id} mp={mp ?? null} run={run} step={step} setCanNext={setCanNext} />}
         {step.kind === 'team' && <TeamGate key={step.id} mp={mp ?? null} run={run} step={step} setCanNext={setCanNext} />}
+        {step.kind === 'braking' && <BrakingStep key={step.id} mp={mp ?? null} run={run} setCanNext={setCanNext} onDrive={onClose} />}
         {step.kind === 'mentor-mistake' && <MentorMistakeStep key={step.id} c={c} id={step.id} scriptId={step.script} />}
         {step.kind === 'interactive' && step.widget === 'fare-slider' && <FareSlider c={c} id={step.id} />}
         {step.kind === 'interactive' && step.widget === 'tower-trig' && <TowerTrig c={c} id={step.id} lite={lite} />}

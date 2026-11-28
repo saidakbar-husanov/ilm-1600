@@ -177,7 +177,7 @@ export function summarize(all: Question[], received: number, accepted: number, r
     const byDomain: Record<string, { practice: number; trial: number }> = {};
     for (const d of DOMAINS_BY_SECTION[sec]) byDomain[d] = { practice: 0, trial: 0 };
     const byDifficulty: Record<string, number> = { easy: 0, medium: 0, hard: 0 };
-    for (const q of qs) { byDomain[q.domain][q.pool]++; if (q.pool === 'practice') byDifficulty[q.difficulty]++; }
+    for (const q of qs) { if (q.pool !== 'generated') byDomain[q.domain][q.pool]++; if (q.pool === 'practice') byDifficulty[q.difficulty]++; }
     const practice = qs.filter((q) => q.pool === 'practice').length;
     const trial = qs.filter((q) => q.pool === 'trial').length;
     bySection[sec] = { practice, trial, byDomain, byDifficulty };

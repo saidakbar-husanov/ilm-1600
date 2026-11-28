@@ -137,8 +137,59 @@ Students can override it in *Settings → Screen layout*. Phones use lighter gra
 * **Chat.** In the lobby, the city, missions and results: a side panel on laptops, a drawer with an unread badge on phones and tablets. Opening it keeps the student's draft answer, camera and step. Quick messages are translated (UZ / RU / EN). Students can mute or report a message.
 * **Team missions.** *Solve together*: everyone locks in an answer privately; answers are revealed only when everyone has answered (or the host continues after a timeout); the team discusses and agrees. *Split roles*: in **Metro Fare Showdown**, the fare modeller and the news fact checker work on different steps and meet at the newsroom; roles rotate next time. Credit is always individual (see the admin guide).
 * **Ilm Coins and the shop.** Earned from new correct answers, finishing missions, teamwork and recovering missed skills, with a breakdown on the results screen. Spent on car rentals and arena blasters. The shop has a full history.
-* **Cars** (when switched on). Price, seats and duration are shown before paying. The renter drives (W A S D / joystick); friends ride free and travel with the group; the driver can hand the wheel to a passenger. When the rental ends or the car is returned, everyone steps out at a safe spot. Officers at crossings warn about unsafe driving. In Astana, **Two Routes to the Tent** turns distance and speed into minutes so students can compare the river road and the ring road, then try both.
-* **Blaster tag** (when switched on). Opt-in, in a separate arena: equal blasters, visible shots, short rounds, respawns and a scoreboard. Leave at any time; it never touches progress.
+* **Cars, the driving course and blaster tag** (each switched on by the Owner) are described in the next section.
+
+## Driving, the course and the arena
+
+Everything here is optional and never changes SAT progress, XP or levels. Each part has its own switch in the admin panel and starts **off**.
+
+**Renting the sedan (city driving).** In Tashkent, the rental point is a kiosk with three parking bays across the avenue from the metro.
+* Walk up and press **E** (or tap the prompt). The kiosk shows the price (15 Ilm Coins), the seats (4) and the time (10 minutes) before anything is charged.
+* The car waits in a bay with the renter in the driver's seat. Group members choose **Friends → Ride along** and each takes a separate seat (seat 2, 3, 4). Only the renter pays.
+* Everyone in the car sees the same position, brake lights and seats. The passengers travel with it.
+* When the rental ends, or the driver presses **Return car**, everyone steps out together at a safe spot. **Get out** (E) lets one person step out.
+* In the city, cars ghost through each other (no collisions between students), and the station plazas are protected: a car can't drive onto them.
+* Curbs give a thump and a small bump. Walls and barriers scrape and stop the car without launching it, and the car doesn't keep re-hitting a wall it is resting against. If a car is stuck, **Return to road** (on the dashboard) puts it back on the nearest lane.
+* The district is modelled on the reference photos: a signalised junction on Gazeta ko'chasi, a pedestrian crossing at the metro, painted rental bays, the Herald car park, bollard-protected plazas and a Chorsu-style market arcade. Photo credits stay in the photo viewer.
+
+**The driving course.** A closed course next to the district: a braking strip, a slalom and a parking box. Course cars are free (15 minutes; an abandoned car returns itself after 20 seconds). On the course, cars **do** collide with each other: both drivers see the same hit, and dents show on the side that was hit. Course tasks: a timed slalom (2 s added per cone knocked), precision parking (under 0.6 m from the centre and 10° off), and the braking strip.
+
+**Traffic police** (separate switch). Officers signal a driver to stop, warn about red lights and speeding, and guide a stuck car back to the road. Warnings never touch progress.
+
+**The Tashkent Braking Test** (a team mission at the course; needs the course switch). Two students take turns:
+1. One drives down the braking strip and brakes; the other records. The game measures from the first brake input until the car stops and writes the speed and stopping distance into a shared table.
+2. The roles swap for run 2, at a different speed.
+3. Each student then answers questions built from the two runs exactly as shown in the table, labelled as game-simulation data. The server grades them; the answer key never reaches the browser. Credit is individual.
+
+**Blaster tag arena** (separate switch). Buy a blaster in the shop (price shown first; every blaster plays the same, only the colour and trail differ) and choose **Go to the blaster arena**.
+* First time in: a warm-up with training targets. When a second player joins, a round starts: two teams (Orange ▲ and Teal ●), first to 10 tags wins, 2-second respawns.
+* The reticle shows where you aim, and the energy meter limits how fast you can fire.
+* Your pulse appears immediately; a tag counts only when the server confirms it, and a resent pulse never counts twice.
+* Walls, crates and energy shields block shots for everyone. Each kind of hit has its own sound and shape: square dust chips on concrete, spark streaks on metal, a hexagon ripple on shields, an expanding ring on targets, and a six-point star burst with a rising “+1” for a confirmed tag.
+* **Leave the arena** returns you to the city at once, at no cost.
+
+**Controls**
+
+| | Laptop / desktop | Phone and tablet | Gamepad |
+|---|---|---|---|
+| Accelerate | W / ↑ | Gas pedal (right) | Right trigger |
+| Brake; hold after stopping to reverse | S / ↓ | Brake pedal (right) | Left trigger |
+| Steer | A D / ← → | Steering pad (left) | Left stick |
+| Chase / hood camera | C | ⋯ → Hood view / Chase view | Y |
+| Headlights | L | ⋯ → Lights | X |
+| Reset camera | R | ⋯ → Reset view | B |
+| Get out of the car | E | Get out | A |
+| Fire (arena) | F or click | Fire button | Right trigger or A |
+
+The dashboard shows speed in km/h and an **R** when reversing. Opening chat, or any text box, releases every key and pedal. A phone keyboard can never leave the accelerator pressed, and chat never drives the car.
+
+**Settings** (*Progress → Settings*):
+* **Graphics:** Automatic, Low or High.
+* **Steady driving camera:** no shake or speed zoom.
+* **Reduce flashes in the arena.**
+* **Show frame rate.**
+* **Volume:** four sliders (vehicles, arena effects, city ambience, interface).
+* The device's reduced-motion setting is followed automatically.
 
 ## Progression, exactly as specified
 
@@ -176,6 +227,11 @@ Rewards can't be gamed:
 | Screens (sign-in, character choice, world, missions, sheets, trials) | `src/ui/` |
 | Multiplayer server (groups, chat, team sessions, coins, cars, arena) | `server/mp.ts`, `server/ws.ts` |
 | Multiplayer screens and live client | `src/mp/client.ts`, `src/ui/Friends.tsx`, `src/ui/Coop.tsx`, `src/ui/Creator.tsx`, `src/ui/Shop.tsx`, `src/ui/Arena.tsx` |
+| Car physics (bicycle model, sprung body, surfaces, contacts) and the car model | `src/gfx/vehicle/sim.ts`, `src/gfx/vehicle/surface.ts`, `src/gfx/vehicle/model.ts` |
+| Shared driving and arena layouts (used by the server and the scene) | `src/content/drive.ts`, `src/content/arena-layout.ts` |
+| Tashkent metro district, driving course and arena scenes, hit effects | `src/gfx/cities/tashkent-district.ts`, `src/gfx/cities/arena.ts`, `src/gfx/arenaFx.ts` |
+| Sound (synthesised, 3D, four volume groups) | `src/audio/sound.ts` |
+| The Tashkent Braking Test screen | `src/ui/Braking.tsx` |
 
 The 3D engine is a compact WebGL2 renderer written for this project. It has shadows, fog, sky, procedural textures, wall ambient occlusion and batching. All buildings, people and textures are generated in code, so the game downloads no model files and a city loads in one small chunk. The landmarks were modelled from reference photographs of the real places (see `public/photos/CREDITS.md`); those photos load only when a player opens a landmark's photo.
 
@@ -203,19 +259,54 @@ The game is already an installable web app: it has a manifest and an icon, so "A
 * **iOS / Android:** Capacitor. Point `apiBase` at the hosted server via `window.ILM1600_CONFIG`. The server already returns a sign-in token to apps that send `x-ilm-client: app`. What remains is allowing the app's origin (CORS), because cookies don't cross origins.
 * **Windows / macOS / Linux:** Tauri or Electron.
 
+## Frame rate
+
+Measured with `node tests/e2e/perf.mjs` (28 Nov 2026) in the build container. This is a software renderer on 2 CPU cores, with no GPU: headless Chromium 158 on ANGLE → Mesa llvmpipe, an Intel Xeon at 2.30 GHz and 8 GB of RAM. Average frames per second over 8–10 s, after a 4 s settle:
+
+| Scene | Phone size 390×844, Low | Phone size, High | Laptop size 1366×768, Low | Laptop size, High |
+|---|---|---|---|---|
+| Walking by the rental point | 15.7 | 10.9 | 5.1 | 3.7 |
+| Driving on the avenue | 13.6 | 9.2 | 4.6 | 3.4 |
+| Arena warm-up | 17.3 | 15.9 | 6.1 | 5.5 |
+
+What this shows: Low is about 1.4–1.5× faster than High in the city, and the district, driving and arena all render without errors. It does **not** show the 30 FPS phone or 60 FPS laptop targets. Those depend on a real GPU and haven't been measured yet. To check on a device, turn on *Settings → Show frame rate* (or run `perf.mjs` against that browser) in the same three scenes.
+
 ## Tested
 
-* `npm test`: 29 tests (engine, content, server, accounts and multiplayer). They cover:
+* `npm test`: 37 tests (engine, content, server, accounts, multiplayer and car physics). They cover:
   * the progression maths and XP rules
   * duplicate-submission safety and trial gates
   * sign-up validation, cookie flags, sign-in rate limits, write-header checks and settings allow-lists
   * account isolation and server-side scoring
   * group privacy and removal (the invite code changes), hidden answers before the reveal, forged team runs, coin-ledger idempotency, and refunds for rentals cut short by a restart
-* `npm run test:e2e`: 210 Playwright checks in Chromium with software WebGL.
-  * **Accounts:** the real server on laptop 1366×860, tablet 1180×820 (touch) and phone 390×844 (touch). Sign up (and weak-password rejection), choose a character and outfit, walk with keys or joystick, taxi via the map, interact with E or tap, start a mission, check the server saved it, sign out and back in.
-  * **Tashkent:** the full first-mission loop on laptop and phone, including walking or taxiing to the Herald mid-mission, refresh-and-resume, and double-click safety.
-  * **Journey:** all city transitions, the 3D explainers, trial gates, a Math-only 800 and remediation after a failed trial.
-  * **Gameplay:** grammar, debates, vocabulary and spaced review in light map mode.
-  * **Photos:** landmark photos, credits and the photo viewer on laptop and phone.
-  * **Admin:** first-Owner setup, roles, import, review, publish and rollback, rules and player support.
-  * **Multiplayer:** two signed-in students (and a third outsider, and a phone) on the real server — group, chat, join by code, avatars and name tags; the metro mission with split roles and a solve-together question, chatting without losing drafts, one team outcome and separate credit; disconnect and resume; a car rental with a passenger where only the renter pays; blaster tag with an unaffected outsider; chat reports, hiding and removal; the admin Multiplayer page; and the join → chat → solve → resume flow on a phone.
+  * the staff preview: draft settings for that staff member only, free, unsaved, and closed to and from student groups
+  * an update adding new built-in missions and questions to an existing database once, without touching staff edits
+  * car physics: smooth acceleration, braking to a reliable stop, reverse only after stopping, speed-sensitive steering with lean that settles, curbs that bump without launching, walls that stop without tunnelling, no repeated impacts while resting against a wall, sideswipe scrapes, and two colliding cars both responding
+  * braking-test questions built from the displayed (rounded) numbers
+* `npm run test:e2e`: 256 Playwright checks in Chromium with software WebGL, on the real server.
+  * **Accounts (39):** laptop 1366×860, tablet 1180×820 (touch) and phone 390×844 (touch). Sign up (and weak-password rejection), choose a character and outfit, walk with keys or joystick, taxi via the map, interact with E or tap, start a mission, check the server saved it, sign out and back in.
+  * **Tashkent (35):** the full first-mission loop on laptop and phone, including walking or taxiing to the Herald mid-mission, refresh-and-resume, and double-click safety.
+  * **Journey (25):** all city transitions, the 3D explainers, trial gates, a Math-only 800 and remediation after a failed trial.
+  * **Gameplay (5):** grammar, debates, vocabulary and spaced review in light map mode.
+  * **Photos (14):** landmark photos, credits and the photo viewer on laptop and phone.
+  * **Admin (42):** first-Owner setup, roles, import, review, publish and rollback, rules and player support.
+  * **Multiplayer (50):** two signed-in students (plus an outsider and a phone):
+    * group, chat, join by code, avatars and name tags
+    * the metro mission with split roles and a solve-together question; chatting without losing drafts; one team outcome and separate credit
+    * disconnect and resume
+    * renting the sedan with a passenger, where only the renter pays
+    * blaster tag with an unaffected outsider
+    * chat reports, hiding and removal
+    * the admin Multiplayer page with all six switches
+    * the join → chat → solve → resume flow on a phone
+  * **Driving (19):** two students and a phone:
+    * the rental kiosk (price, seats and time first), the car in a bay, separate seats
+    * the passenger sees the brake lights before the car stops, in the same place as the driver
+    * chat releases every pedal, and typing never drives
+    * curb thumps versus a guard-rail scrape
+    * two course cars colliding with the same confirmed hit and damage for everyone, and visible dents
+    * Return to road, a driver dropping out, and two students racing for the driver's seat
+    * phone pedals, and the phone keyboard never leaving the gas pressed
+  * **Arena (14):** the warm-up target (one sound per hit), teams and the score limit, a wall that blocks a shot, one server-confirmed tag with its own sound, a resent pulse that doesn't count twice, an unaffected outsider, a reconnect mid-round and leaving.
+  * **Braking Test (13):** two students record two runs at different speeds, swapping roles. The questions are built from the table's exact values and name the drivers. The key matches the displayed values, credit stays individual, and the browser never receives the answer key.
+* Every suite also checks that the server logged no errors.

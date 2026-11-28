@@ -29,6 +29,7 @@ export const CITIES: CityDef[] = [
       { id: 'amir-timur-square', name: 'Amir Timur Square', blurb: 'The heart of the city and your starting point.', missions: ['tk-sig'] },
       { id: 'metro', name: 'Metro station', blurb: 'Two fare plans are on trial here.', missions: ['tk-sig', 'tk-timed'] },
       { id: 'newsroom', name: 'Tashkent Herald', blurb: 'Reporters need sentences that match the data.', missions: ['tk-duel', 'tk-quest-rw'] },
+      { id: 'course', name: 'Driving course', blurb: 'Closed course: braking strip, slalom and parking box. Free course cars.', missions: ['tk-brake'] },
       { id: 'chorsu', name: 'Chorsu Bazaar', blurb: 'Stalls full of quick skill quests and new words.', missions: ['tk-quest-math', 'tk-vocab', 'tk-mixed'] },
       { id: 'madrasa', name: 'Kukeldash Madrasa', blurb: 'Mentors debate here. Catch their mistakes.', missions: ['tk-mentor', 'tk-debate', 'tk-review'] },
       { id: 'tv-tower', name: 'Tashkent TV Tower', blurb: 'The city boss mission waits at the top.', missions: ['tk-boss'] },
@@ -135,6 +136,22 @@ const SCRIPTED: MissionDef[] = [
     blurb: 'Bilol and Muxlisa read two texts differently. Challenge the weaker claim with the text itself.',
     section: 'rw', skills: ['Cross-text connections'], difficulty: 'hard', minutes: 5,
     steps: [D('debate-intro', [['sage', 'Two texts, one city, two readings. Do not pick a side until the text picks it for you.']], 'madrasa'), Q('cs-05', 'madrasa'), R],
+  },
+  {
+    id: 'tk-brake', city: 'tashkent', kind: 'mentor-challenge', title: 'The Tashkent Braking Test', landmark: 'course',
+    blurb: 'On the closed course one of you drives and the other records the measured speed and stopping distance. Swap, compare the two runs, and answer questions built from your own numbers.',
+    section: 'math', skills: ['Rates and units', 'Squares and proportion', 'Measurement'], difficulty: 'medium', minutes: 12,
+    steps: [
+      D('brake-intro', [
+        ['challenger', 'Today the data is yours. One of you drives the course car down the braking strip; the other records what the game measures.'],
+        ['spark', 'Fast car, short stop. Easy!'],
+        ['sage', 'Measure first. The game times it from your first touch of the brake until the car stands still — the speed then, and the distance it rolls. Then swap seats and do it again at a different speed.'],
+      ], 'course'),
+      { kind: 'braking', id: 'brake-runs', at: 'course' },
+      { kind: 'question', id: 'q-tk-brake-01', qid: 'tk-brake-01', generated: true, at: 'course' },
+      { kind: 'question', id: 'q-tk-brake-02', qid: 'tk-brake-02', generated: true, at: 'course' },
+      R,
+    ],
   },
   {
     id: 'as-sig', city: 'astana', kind: 'signature', title: 'Bayterek Survey', landmark: 'bayterek', unlocks: 'astana-beacon',

@@ -78,8 +78,9 @@ export function roleSteps(plan: RolePlan, role: string, tail: StepDef[]): StepDe
 export function togetherSteps(def: MissionDef, built: StepDef[]): StepDef[] {
   const out: StepDef[] = [];
   for (const s of built) {
-    if (s.kind === 'question') out.push({ ...s, together: true });
-    else if (s.kind === 'interactive' || s.kind === 'mentor-mistake' || s.kind === 'vocab' || s.kind === 'dialogue' || s.kind === 'review' || s.kind === 'unlock') out.push(s);
+    // Generated questions (the braking test) are answered individually: each student has their own key.
+    if (s.kind === 'question') out.push(s.generated ? s : { ...s, together: true });
+    else if (s.kind === 'interactive' || s.kind === 'mentor-mistake' || s.kind === 'vocab' || s.kind === 'dialogue' || s.kind === 'review' || s.kind === 'unlock' || s.kind === 'braking') out.push(s);
   }
   if (!out.some((s) => s.kind === 'review')) out.push({ kind: 'review', id: 'review' });
   return out;

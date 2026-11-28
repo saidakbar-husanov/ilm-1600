@@ -11,8 +11,8 @@
     "build": "node build.mjs",
     "build:single": "node build.mjs --single",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test tests/engine.test.ts tests/content.test.ts tests/server.test.ts tests/fnf-convert.test.ts tests/mp.test.ts",
-    "test:e2e": "node build.mjs --demo && node build.mjs && node tests/e2e/accounts.e2e.mjs && node tests/e2e/tashkent.e2e.mjs && node --import tsx tests/e2e/journey.e2e.mjs && node --import tsx tests/e2e/gameplay.e2e.mjs && node tests/e2e/photos.e2e.mjs && node tests/e2e/admin.e2e.mjs && node tests/e2e/mp.e2e.mjs",
+    "test": "node --import tsx --test tests/engine.test.ts tests/content.test.ts tests/server.test.ts tests/fnf-convert.test.ts tests/mp.test.ts tests/vehicle.test.ts",
+    "test:e2e": "node build.mjs --demo && node build.mjs && node tests/e2e/accounts.e2e.mjs && node tests/e2e/tashkent.e2e.mjs && node --import tsx tests/e2e/journey.e2e.mjs && node --import tsx tests/e2e/gameplay.e2e.mjs && node tests/e2e/photos.e2e.mjs && node tests/e2e/admin.e2e.mjs && node tests/e2e/mp.e2e.mjs && node tests/e2e/drive.e2e.mjs && node tests/e2e/arena.e2e.mjs && node --import tsx tests/e2e/brake.e2e.mjs",
     "simulate": "node --import tsx tools/simulate.ts",
     "import": "node --import tsx tools/import-questions.ts",
     "server": "node --import tsx server/server.ts"

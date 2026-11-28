@@ -69,7 +69,8 @@ export interface Question {
   explainer?: ExplainerId;
   presentation?: Presentation;
   /** Trial questions never appear in ordinary practice. */
-  pool: 'practice' | 'trial';
+  /** 'generated': the stem and key are made per run from the students' own data (never drawn at random). */
+  pool: 'practice' | 'trial' | 'generated';
   city?: CityId;
   vocab?: string[];
   source: { origin: string; ref?: string; version?: number };
@@ -94,7 +95,7 @@ export type MissionKind =
 export type StepDef = StepBody & { at?: string };
 type StepBody =
   | { kind: 'dialogue'; id: string; lines: DialogueLine[] }
-  | { kind: 'question'; id: string; qid: string; reviewFor?: string; transferOf?: string; together?: boolean }
+  | { kind: 'question'; id: string; qid: string; reviewFor?: string; transferOf?: string; together?: boolean; generated?: boolean }
   | { kind: 'interactive'; id: string; widget: 'fare-slider' | ExplainerId; prompt?: string }
   | { kind: 'mentor-mistake'; id: string; script: string }
   | { kind: 'vocab'; id: string; items: string[] }
@@ -103,7 +104,9 @@ type StepBody =
   /** Co-op: the student's part in a split-role mission. */
   | { kind: 'role'; id: string; role: string; title: string; body: string }
   /** Co-op: waits until every teammate has reached this point (both results are needed). */
-  | { kind: 'team'; id: string; title: string; body: string };
+  | { kind: 'team'; id: string; title: string; body: string }
+  /** The braking test: two measured runs on the closed course (driver and recorder swap). */
+  | { kind: 'braking'; id: string };
 
 export interface DialogueLine { who: MentorRole; text: string }
 
@@ -261,6 +264,16 @@ export interface Settings {
   character: string;
   /** 'auto' or a forced layout: laptop / tablet / phone. */
   device: 'auto' | 'laptop' | 'tablet' | 'phone';
+  /** Graphics level; 'auto' follows the device (and the admin default). */
+  graphics?: 'auto' | 'low' | 'high';
+  /** Steadier driving camera (no shake or speed zoom). */
+  reducedCamera?: boolean;
+  /** No bright full-screen flashes in the arena. */
+  reducedFlash?: boolean;
+  /** Frame-rate readout in the corner. */
+  showFps?: boolean;
+  /** Volumes 0–100 for vehicles, arena effects, ambience and interface sounds. */
+  volVehicles?: number; volArena?: number; volAmbience?: number; volUi?: number;
 }
 
 export interface PlayerState {

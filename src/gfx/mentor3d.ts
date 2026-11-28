@@ -42,7 +42,8 @@ export function buildMentor(r: Renderer, look: MentorLook, lod: 'high' | 'low' =
     n.meshes.push(r.createMesh(m.build(), { spec: 0.18, shine: 20 }));
     return n;
   };
-  const legH = H * 0.46, torsoH = H * 0.32, headR = H * 0.075;
+  // Youthful proportions: a slightly larger head on a slimmer frame.
+  const legH = H * 0.46, torsoH = H * 0.32, headR = H * (look.young ? 0.081 : 0.075);
   const robe = look.top ? look.top === 'robe' : look.hat === 'doppi';
   const longSkirt = look.hairStyle === 'scarf';
   const leg = (side: number) => {
@@ -88,11 +89,20 @@ export function buildMentor(r: Renderer, look: MentorLook, lod: 'high' | 'low' =
     m.cyl(0, 0, 0, 0.05, 0.05, 0.08, 8);
     m.sphere(0, 0.08 + headR, 0, headR, seg(14), { squashY: 1.12 });
     m.setColor('#1c1c1c');
-    m.sphere(-0.045, 0.08 + headR * 1.1, headR * 0.9, 0.013, 6);
-    m.sphere(0.045, 0.08 + headR * 1.1, headR * 0.9, 0.013, 6);
+    const eyeR = look.young ? 0.016 : 0.013;
+    m.sphere(-0.045, 0.08 + headR * 1.1, headR * 0.9, eyeR, 6);
+    m.sphere(0.045, 0.08 + headR * 1.1, headR * 0.9, eyeR, 6);
+    if (look.young) {
+      m.setColor('#ffffff');
+      m.sphere(-0.04, 0.08 + headR * 1.14, headR * 0.9 + eyeR * 0.8, 0.004, 4);
+      m.sphere(0.05, 0.08 + headR * 1.14, headR * 0.9 + eyeR * 0.8, 0.004, 4);
+      m.setColor('#efa9a2');
+      m.sphere(-0.062, 0.08 + headR * 0.82, headR * 0.8, 0.018, 6, { squashY: 0.55 });
+      m.sphere(0.062, 0.08 + headR * 0.82, headR * 0.8, 0.018, 6, { squashY: 0.55 });
+    }
     if (look.face) {
       // brows and mouth give each face choice its expression
-      const by = 0.08 + headR * 1.38, tilt = look.face === 'focused' ? 0.25 : look.face === 'bright' ? -0.12 : 0;
+      const by = 0.08 + headR * (look.young ? 1.3 : 1.38), tilt = look.face === 'focused' ? 0.25 : look.face === 'bright' ? -0.12 : 0;
       m.setColor(look.hair);
       for (const sx of [-1, 1]) m.with(trs([sx * 0.045, by, headR * 0.86], [0, 0, sx * tilt]), () => m.box(0, 0, 0, 0.04, 0.008, 0.01));
       const my = 0.08 + headR * 0.62;

@@ -141,7 +141,8 @@ export function ChatDock({ mp, lang, touch, open, onOpen }: { mp: MpClient; lang
         <strong>Group chat <span className="fine">· {mp.group.members.filter((m) => m.online).length} online</span></strong>
         <button className="icon-btn" onClick={() => onOpen(false)} aria-label="Close chat"><Icon name={touch ? 'close' : 'next'} /></button>
       </header>
-      <ChatBox mp={mp} lang={lang} />
+      {/* Focus goes straight to the message box: the game releases any held keys or pedals the moment it does. */}
+      <ChatBox mp={mp} lang={lang} autoFocus />
     </aside>
   );
 }

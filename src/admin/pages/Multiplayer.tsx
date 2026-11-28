@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { api, Badge, Empty, ErrorLine, fmtDate, Loading, notify, Page, Panel, Text, useLoad, type Me } from '../lib';
 
 interface Config {
-  features: { coop: boolean; chat: boolean; rentals: boolean; police: boolean; arena: boolean };
+  features: { coop: boolean; chat: boolean; rentals: boolean; police: boolean; arena: boolean; course: boolean };
   groupSize: number; inviteHours: number; chatRetentionDays: number; chatPerMinute: number; hostTimeoutSec: number;
   coins: { easy: number; medium: number; hard: number; missionBonus: number; coopBonus: number; comeback: number; minScored: number };
   shop: { id: string; kind: 'blaster'; name: string; price: number; color: string; effect: string; enabled: boolean }[];
   cars: { id: string; name: string; seats: number; price: number; color: string; enabled: boolean }[];
   rentalMinutes: number;
-  arena: { roundSeconds: number; respawnSeconds: number; maxPlayers: number };
+  arena: { roundSeconds: number; respawnSeconds: number; maxPlayers: number; scoreLimit: number };
+  drive: { handling: 'gentle' | 'standard' | 'sporty'; intensity: number; courseCarMinutes: number; graphicsDefault: 'auto' | 'low' | 'high' };
 }
 interface Msg { id: number; uid: string | null; name: string | null; kind: string; text: string; at: number }
 interface Report { id: number; group_id: string; message_id: number; reason: string; status: string; at: number; reporterName: string; reportedName: string | null; context: { message: Msg; around: Msg[]; members: { id: string; name: string; username?: string }[] }; note?: string; handled_by?: string }
@@ -18,9 +19,10 @@ interface Data { config: Config; groups: { id: string; code: string; hostName: s
 const FEATURES: [keyof Config['features'], string, string][] = [
   ['coop', 'Team missions', 'Groups can play missions together (solve together and split roles).'],
   ['chat', 'Group chat', 'Text chat inside private groups only.'],
-  ['rentals', 'Car rentals', 'Students spend earned coins to rent a car and give friends a ride.'],
-  ['police', 'Traffic police', 'Friendly officers at crossings warn about unsafe driving and reset a car after repeated warnings.'],
-  ['arena', 'Blaster tag arena', 'Opt-in arena and the blaster shop. Never affects SAT progress.'],
+  ['rentals', 'City driving (car rentals)', 'Students spend earned coins to rent the sedan and give friends a ride. Cars ghost through each other in the city.'],
+  ['course', 'Driving course', 'The closed course in Tashkent: free course cars, slalom, braking strip and parking box, with full car-to-car contact. Needed for the Braking Test mission.'],
+  ['police', 'Traffic police', 'Friendly officers signal drivers to stop, warn about red lights and speeding, and guide stuck cars back to the road. Never affects progress.'],
+  ['arena', 'Blaster tag arena', 'Opt-in arena with training targets and the blaster shop. Never affects SAT progress.'],
 ];
 const KIND: Record<string, string> = { 'reward.mission': 'Mission rewards', 'reward.coop': 'Team mission rewards', 'shop.buy': 'Blasters bought', 'shop.rent': 'Car rentals', 'shop.refund': 'Refunds', correction: 'Staff corrections' };
 
@@ -36,6 +38,11 @@ export function MultiplayerPage({ me }: { me: Me }) {
     setBusy(true);
     try { await api('/admin/mp/config', { body: { config: c } }); notify('Multiplayer settings saved. They apply to everyone straight away.'); reload(); }
     catch (e) { notify((e as Error).message, 'err'); } finally { setBusy(false); }
+  };
+  // Isolated preview: these (unsaved) settings apply only to this staff member, in a new tab; no coins, no progress.
+  const preview = async () => {
+    try { const r = await api<{ url: string }>('/admin/mp/preview', { body: { config: c } }); window.open(r.url, '_blank', 'noopener'); notify('Preview opened in a new tab. Rentals and blasters are free there and nothing is saved.'); }
+    catch (e) { notify((e as Error).message, 'err'); }
   };
   const num = (label: string, v: number, set: (n: number) => void, hint?: string) => <Text label={label} type="number" value={String(v)} onChange={(x) => set(Number(x))} hint={hint} />;
   return (
@@ -96,15 +103,36 @@ export function MultiplayerPage({ me }: { me: Me }) {
             ))}</tbody></table>
           <div className="form-grid">{num('Rental length (minutes)', c.rentalMinutes, (n) => setC({ ...c, rentalMinutes: n }))}</div>
         </Panel>
+        <Panel title="Driving">
+          <div className="form-grid">
+            <label className="field"><span>Handling preset</span>
+              <select aria-label="Handling preset" value={c.drive.handling} onChange={(e) => setC({ ...c, drive: { ...c.drive, handling: e.target.value as Config['drive']['handling'] } })}>
+                <option value="gentle">Gentle — 50 km/h top speed, soft steering</option>
+                <option value="standard">Standard — 60 km/h, balanced</option>
+                <option value="sporty">Sporty — 80 km/h, quicker steering</option>
+              </select>
+            </label>
+            <Text label="Collision intensity (0.5 soft – 1.5 strong)" type="number" value={String(c.drive.intensity)} onChange={(x) => setC({ ...c, drive: { ...c.drive, intensity: Number(x) } })} hint="Scales bounce and spin after a knock. Damage is cosmetic and fades." />
+            {num('Course car time (minutes)', c.drive.courseCarMinutes, (n) => setC({ ...c, drive: { ...c.drive, courseCarMinutes: n } }))}
+            <label className="field"><span>Graphics default</span>
+              <select aria-label="Graphics default" value={c.drive.graphicsDefault} onChange={(e) => setC({ ...c, drive: { ...c.drive, graphicsDefault: e.target.value as Config['drive']['graphicsDefault'] } })}>
+                <option value="auto">Automatic (by device)</option><option value="low">Low for everyone</option><option value="high">High for everyone</option>
+              </select>
+            </label>
+          </div>
+          <p className="fine">Students can still choose their own graphics level in Settings; this is what “Automatic” means for them.</p>
+        </Panel>
         <Panel title="Arena">
           <div className="form-grid">
+            {num('First team to this many tags wins', c.arena.scoreLimit, (n) => setC({ ...c, arena: { ...c.arena, scoreLimit: n } }))}
             {num('Round length (seconds)', c.arena.roundSeconds, (n) => setC({ ...c, arena: { ...c.arena, roundSeconds: n } }))}
             {num('Respawn after (seconds)', c.arena.respawnSeconds, (n) => setC({ ...c, arena: { ...c.arena, respawnSeconds: n } }))}
             {num('Most players in one arena', c.arena.maxPlayers, (n) => setC({ ...c, arena: { ...c.arena, maxPlayers: n } }))}
           </div>
         </Panel>
       </fieldset>
-      {(manage || data.canFeatures) && <div className="row sticky-save"><button className="btn primary" disabled={!changed || busy} onClick={save}>{busy ? 'Saving…' : 'Save multiplayer settings'}</button>{changed && <Badge kind="warn">unsaved changes</Badge>}</div>}
+      {(manage || data.canFeatures) && <div className="row sticky-save"><button className="btn primary" disabled={!changed || busy} onClick={save}>{busy ? 'Saving…' : 'Save multiplayer settings'}</button>{changed && <Badge kind="warn">unsaved changes</Badge>}
+        {manage && <button className="btn" onClick={preview} title="Opens the game in a new tab with these settings for you only. Nothing is charged or saved.">Preview these settings</button>}</div>}
       <ChatReports reports={data.reports} canAct={manage} onDone={reload} />
       <Panel title={`Active groups (${data.groups.length})`}>
         {data.groups.length === 0 ? <Empty>No groups right now.</Empty> : (

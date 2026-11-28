@@ -96,6 +96,7 @@ export function MentorFace({ m, size = 56, talking }: { m: MentorProfile; size?:
       <path d="M26 46h12l-6 7z" fill={L.accent} />
       <ellipse cx="32" cy="29" rx="12" ry="14" fill={L.skin} />
       {L.hairStyle === 'curls' && <g fill={L.hair}>{[0, 1, 2, 3, 4, 5, 6].map((i) => <circle key={i} cx={21 + i * 3.7} cy={17 + (i % 2) * 2} r="5" />)}</g>}
+      {L.hairStyle === 'ponytail' && <g fill={L.hair}><path d="M19 28c0-11 6-15 13-15s13 4 13 15c-2-6-7-9-13-9s-11 3-13 9z" /><path d="M42 16c6 2 8 9 6 18-1 4-3 6-5 7 1-6 1-12-3-18z" /></g>}
       {L.hairStyle === 'bun' && <g fill={L.hair}><path d="M19 27c0-10 6-14 13-14s13 4 13 14c-3-5-8-7-13-7s-10 2-13 7z" /><circle cx="32" cy="12" r="5" /></g>}
       {L.hairStyle === 'cap' && <path d="M20 24c1-8 6-11 12-11s11 3 12 11c-4-3-8-4-12-4s-8 1-12 4z" fill={L.hair} />}
       {L.hairStyle === 'short' && <path d="M20 25c0-9 6-12 12-12s12 3 12 12c-3-4-7-6-12-6s-9 2-12 6z" fill={L.hair} />}
@@ -104,8 +105,10 @@ export function MentorFace({ m, size = 56, talking }: { m: MentorProfile; size?:
       {L.hairStyle === 'scarf' && <path d="M16 46c0-6 1-24 4-28 3-5 7-7 12-7s9 2 12 7c3 4 4 22 4 28-4 3-9 4-16 4s-12-1-16-4zM22 28c1 7 5 12 10 12s9-5 10-12c0-6-4-10-10-10s-10 4-10 10z" fill={L.scarf ?? '#6b4a8a'} fillRule="evenodd" />}
       {L.hat === 'doppi' && <g><rect x="21" y="11" width="22" height="8" rx="2" fill="#1d1d1f" /><path d="M24 15h3M30 15h4M37 15h3" stroke="#f3f0e6" strokeWidth="1.5" /></g>}
       {L.beard && <path d="M22 33c2 9 6 12 10 12s8-3 10-12c-3 3-6 4-10 4s-7-1-10-4z" fill={L.hair} />}
-      <circle cx="27" cy="29" r="1.6" fill="#1c1c1c" />
-      <circle cx="37" cy="29" r="1.6" fill="#1c1c1c" />
+      {L.young && <g fill="#f0a3a0" opacity="0.45"><ellipse cx="24" cy="34" rx="3" ry="1.8" /><ellipse cx="40" cy="34" rx="3" ry="1.8" /></g>}
+      <circle cx="27" cy="29" r={L.young ? 1.9 : 1.6} fill="#1c1c1c" />
+      <circle cx="37" cy="29" r={L.young ? 1.9 : 1.6} fill="#1c1c1c" />
+      {L.young && <g fill="#fff"><circle cx="27.6" cy="28.4" r="0.55" /><circle cx="37.6" cy="28.4" r="0.55" /></g>}
       {L.glasses && <g fill="none" stroke="#202428" strokeWidth="1.4"><circle cx="27" cy="29" r="4" /><circle cx="37" cy="29" r="4" /><path d="M31 29h2" /></g>}
       <path className="mouth" d={talking ? 'M28 36q4 4 8 0' : 'M28 36q4 2 8 0'} stroke="#7a3b2e" strokeWidth="1.6" fill="none" strokeLinecap="round" />
     </svg>
